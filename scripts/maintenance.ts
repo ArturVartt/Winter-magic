@@ -1,0 +1,2 @@
+import "dotenv/config"; import { runMaintenance } from "../src/lib/maintenance"; import { db } from "../src/lib/db";
+runMaintenance().then(r => console.log(r)).catch(() => { console.error("Maintenance failed"); process.exitCode = 1; }).finally(() => db.$disconnect());

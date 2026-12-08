@@ -1,0 +1,141 @@
+generator client {
+ provider = "prisma-client-js"
+}
+datasource db {
+ provider = "postgresql"
+}
+enum OrderStatus {
+ pending
+ verification
+ paid
+ expired
+ cancelled
+ refunded
+}
+model Event {
+ id String @id
+ title String
+ city String @default("Владикавказ")
+ startsAt DateTime?
+ timeZone String @default("Europe/Moscow")
+ venueName String?
+ venueAddress String?
+ capacity Int
+ priceRub Int
+ reservationMinutes Int @default(30)
+ endsAt DateTime?
+ createdAt DateTime @default(now())
+ orders Order[]
+}
+model Order {
+ id String @id @default(uuid())
+ number String @unique
+ eventId String
+ event Event @relation(fields: [eventId], references: [id])
+ tokenHash String @unique
+ idempotencyKey String @unique
+ requestHash String
+ name String?
+ phone String?
+ senderName String?
+ quantity Int
+ amountRub Int
+ status OrderStatus @default(pending)
+ expiresAt DateTime
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ paidAt DateTime?
+ arrived Int @default(0)
+ latePaymentReported Boolean @default(false)
+ anonymizedAt DateTime?
+ consents Consent[]
+ payment Payment?
+ refunds Refund?
+ audits Audit[]
+ requests DataRequest[]
+ notifications Notification[]
+ @@index([eventId, status, expiresAt])
+}
+model Payment {
+ id String @id @default(uuid())
+ orderId String @unique
+ order Order @relation(fields: [orderId], references: [id])
+ referenceHash String @unique
+ verifiedBy String
+ createdAt DateTime @default(now())
+}
+model Refund {
+ id String @id @default(uuid())
+ orderId String @unique
+ order Order @relation(fields: [orderId], references: [id])
+ referenceHash String @unique
+ verifiedBy String
+ createdAt DateTime @default(now())
+}
+model Consent {
+ id String @id @default(uuid())
+ orderId String
+ order Order @relation(fields: [orderId], references: [id])
+ kind String
+ documentVersion String
+ acceptedAt DateTime @default(now())
+ @@unique([orderId, kind])
+}
+model Organizer {
+ id String @id @default(uuid())
+ username String @unique
+ passwordHash String
+ active Boolean @default(true)
+ sessions Session[]
+}
+model Session {
+ id String @id @default(uuid())
+ tokenHash String @unique
+ organizerId String
+ organizer Organizer @relation(fields: [organizerId], references: [id])
+ expiresAt DateTime
+ createdAt DateTime @default(now())
+ @@index([expiresAt])
+}
+model Audit {
+ id String @id @default(uuid())
+ orderId String
+ order Order @relation(fields: [orderId], references: [id])
+ actor String
+ action String
+ detail String?
+ createdAt DateTime @default(now())
+ @@index([orderId, createdAt])
+}
+model DataRequest {
+ id String @id @default(uuid())
+ orderId String
+ order Order @relation(fields: [orderId], references: [id])
+ kind String
+ status String @default("open")
+ resolution String?
+ createdAt DateTime @default(now())
+ resolvedAt DateTime?
+ @@unique([orderId, kind])
+}
+model RateBucket {
+ key String @id
+ count Int @default(1)
+ expiresAt DateTime
+ @@index([expiresAt])
+}
+model Notification {
+ id String @id @default(uuid())
+ orderId String
+ order Order @relation(fields: [orderId], references: [id])
+ kind String
+ createdAt DateTime @default(now())
+ sentAt DateTime?
+ attempts Int @default(0)
+ leaseUntil DateTime?
+ @@index([sentAt, leaseUntil])
+}
+model TelegramUpdate {
+ id BigInt @id
+ createdAt DateTime @default(now())
+}

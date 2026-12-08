@@ -1,0 +1,14 @@
+node_modules/
+.next/
+.env
+.env.*
+!.env.example
+coverage/
+test-results/
+playwright-report/
+generated/
+*.log
+backups/
+*.tsbuildinfo
+artifacts/
+winter-magic-source.zip

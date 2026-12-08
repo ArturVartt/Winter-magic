@@ -1,0 +1,1 @@
+"use client"; export default function ErrorPage({ reset }: { reset: () => void }) { return <main id="main" className="wrap empty-page"><h1>Небольшая пауза.</h1><p>Не удалось загрузить страницу. Попробуйте ещё раз.</p><button className="button" onClick={reset}>Повторить</button></main>; }

@@ -1,0 +1,4 @@
+import Link from "next/link"; import { BookButton } from "./Booking";
+export function Header({ simple = false }: { simple?: boolean }) { return <header className="site-header wrap">
+ <Link className="wordmark" href="/" aria-label="Творческий вечер — главная"><span>Творческий вечер<span className="wordmark-dot">.</span></span><small>ВЛАДИКАВКАЗ · ВРЕМЯ ВМЕСТЕ</small></Link>
+ {simple ? <Link className="text-link" href="/">На главную</Link> : <><nav aria-label="Основная навигация"><a href="#about">О вечере</a><a href="#program">Программа</a><a href="#place">Место</a><a href="#faq">Вопросы</a></nav><BookButton className="button button-outline header-book">Забронировать</BookButton></>}</header>; }

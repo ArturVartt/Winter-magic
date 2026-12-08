@@ -1,0 +1,2 @@
+import Link from "next/link"; import { Header } from "@/components/Header";
+export default function NotFound() { return <><Header simple/><main id="main" className="wrap empty-page"><p className="eyebrow">Страница не найдена</p><h1>Кажется, мы<br/><em>не там встретились.</em></h1><Link className="button" href="/">Вернуться к вечеру</Link></main></>; }

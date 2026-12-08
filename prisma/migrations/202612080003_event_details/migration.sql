@@ -1,0 +1,1 @@
+ALTER TABLE "Event" ADD COLUMN "city" TEXT NOT NULL DEFAULT 'Владикавказ', ADD COLUMN "startsAt" TIMESTAMP(3), ADD COLUMN "timeZone" TEXT NOT NULL DEFAULT 'Europe/Moscow', ADD COLUMN "venueName" TEXT, ADD COLUMN "venueAddress" TEXT;
