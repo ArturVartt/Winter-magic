@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { bookingSchema, adminActionSchema } from "@/lib/validation";
 import { accessToken, hash, passwordHash, verifyPassword, secureEqual, bankReferenceHash } from "@/lib/crypto";
 import { launchProblems } from "@/lib/readiness";
-const valid = { name: "Тестовый гость", phone: "+7 (999) 123-45-67", quantity: 2, consent: true, terms: true, documentVersion: "test", idempotencyKey: "cf33db37-806d-4445-a983-6e769473e57d" };
+const valid = { name: "Тестовый гость", phone: "+7 (999) 123-45-67", quantity: 2, figurines: ["harry", "ron"], consent: true, terms: true, documentVersion: "test", idempotencyKey: "cf33db37-806d-4445-a983-6e769473e57d" };
 afterEach(() => vi.unstubAllEnvs());
 describe("server input security", () => {
  it("requires both independent consents", () => { expect(bookingSchema.safeParse({ ...valid, consent: false }).success).toBe(false); expect(bookingSchema.safeParse({ ...valid, terms: false }).success).toBe(false); });

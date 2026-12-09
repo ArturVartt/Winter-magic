@@ -39,6 +39,7 @@ model Order {
  phone String?
  senderName String?
  quantity Int
+ figurines String[] @default([])
  amountRub Int
  status OrderStatus @default(pending)
  expiresAt DateTime

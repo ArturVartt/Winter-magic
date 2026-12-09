@@ -5,7 +5,7 @@ import { createOrder, adminAction, availability, reportPayment, getOrder, reques
 import { legal } from "@/config/legal";
 import type { BookingInput } from "@/lib/validation";
 const events: string[] = [];
-function input(quantity = 1): BookingInput { return { name: "Тестовый гость", phone: "+79991234567", quantity, consent: true, terms: true, documentVersion: legal.version, idempotencyKey: randomUUID() }; }
+function input(quantity = 1): BookingInput { return { name: "Тестовый гость", phone: "+79991234567", quantity, figurines: Array.from({length: quantity}, () => "ron"), consent: true, terms: true, documentVersion: legal.version, idempotencyKey: randomUUID() }; }
 async function newEvent(capacity = 20) { const id = "integration-" + randomUUID(); events.push(id); await db.event.create({ data: { id, title: "Test", capacity, priceRub: 1499 } }); return id; }
 beforeAll(() => {
  if (process.env.RUN_DB_TESTS !== "true" || !process.env.DATABASE_URL?.includes("/winter_test")) throw new Error("Use only the dedicated winter_test database with RUN_DB_TESTS=true.");
@@ -28,7 +28,7 @@ describe("PostgreSQL booking invariants", () => {
  it("replays the same request without reserving twice; rejects changed input", async () => {
   const id = await newEvent(); const data = input(2); const [a,b] = await Promise.all([createOrder(data,id),createOrder(data,id)]);
   expect(a.order.id).toBe(b.order.id); expect(a.token).toBe(b.token); expect(a.order.amountRub).toBe(2998);
-  expect((await availability(id)).available).toBe(18); await expect(createOrder({ ...data, quantity:3 },id)).rejects.toThrow("отличается");
+  expect((await availability(id)).available).toBe(18); await expect(createOrder({ ...data, quantity:3, figurines: ["ron","ron","ron"] },id)).rejects.toThrow("отличается");
  });
  it("expires pending reservations but preserves verification", async () => {
   const id = await newEvent(2); const a = await createOrder(input(),id); const b = await createOrder(input(),id);
@@ -99,5 +99,44 @@ describe("PostgreSQL booking invariants", () => {
  it("validates document version and rejects unknown tokens", async () => {
   const id = await newEvent(); await expect(createOrder({ ...input(),documentVersion:"outdated" },id)).rejects.toThrow("обновились");
   await expect(getOrder("0".repeat(64))).rejects.toThrow("не найден");
+ });
+});
+
+describe("figurine inventory transactions", () => {
+ it("does not reserve figurines until confirmation; duplicate confirmation and refund are idempotent", async () => {
+  const id = await newEvent(); const a = await createOrder({...input(2),figurines:["hagrid","hagrid"]},id);
+  const remaining = async () => (await availability(id)).figurines.find(f=>f.id==="hagrid")!.available;
+  expect(await remaining()).toBe(2); await reportPayment(a.token); expect(await remaining()).toBe(2);
+  const action = {action:"confirm" as const, reference:"FIG-"+randomUUID(),checked:true as const};
+  await Promise.all([adminAction(a.order.id,action,"test"),adminAction(a.order.id,action,"test")]);
+  expect(await remaining()).toBe(0);
+  await expect(createOrder({...input(),figurines:["hagrid"]},id)).rejects.toThrow("Недостаточно фигурок");
+  const refund = {action:"refund" as const,reference:"REF-"+randomUUID(),checked:true as const};
+  await Promise.all([adminAction(a.order.id,refund,"test"),adminAction(a.order.id,refund,"test")]);
+  expect(await remaining()).toBe(2);
+ });
+ it("serializes competing confirmations and rolls back an unavailable selection", async () => {
+  const id = await newEvent();
+  const a = await createOrder({...input(2),figurines:["hagrid","hagrid"]},id);
+  const b = await createOrder({...input(),figurines:["hagrid"]},id);
+  const results = await Promise.allSettled([a,b].map(o=>adminAction(o.order.id,{action:"confirm",reference:"RACE-"+randomUUID(),checked:true},"test")));
+  expect(results.filter(r=>r.status==="fulfilled")).toHaveLength(1);
+  const loser = results[0].status==="rejected" ? a : b;
+  expect(await db.payment.count({where:{orderId:loser.order.id}})).toBe(0);
+  expect((await getOrder(loser.token)).status).toBe("pending");
+  await adminAction(loser.order.id,{action:"figurines",figurines:Array.from({length:loser.order.quantity},()=>"harry")},"test");
+  await adminAction(loser.order.id,{action:"confirm",reference:"FIX-"+randomUUID(),checked:true},"test");
+  expect((await availability(id)).figurines.find(f=>f.id==="harry")!.available).toBe(7-loser.order.quantity);
+ });
+ it("checks duplicate choices, fingerprint and rollback on duplicate bank reference", async () => {
+  const id = await newEvent();
+  await expect(createOrder({...input(3),figurines:["hagrid","hagrid","hagrid"]},id)).rejects.toThrow("Недостаточно");
+  const data = {...input(),figurines:["harry" as const]}; const a = await createOrder(data,id);
+  await expect(createOrder({...data,figurines:["ron"]},id)).rejects.toThrow("отличается");
+  const b = await createOrder({...input(),figurines:["ron"]},id);
+  const action = {action:"confirm" as const,reference:"DUP-"+randomUUID(),checked:true as const};
+  await adminAction(a.order.id,action,"test");
+  await expect(adminAction(b.order.id,action,"test")).rejects.toThrow("идентификатор");
+  expect((await availability(id)).figurines.find(f=>f.id==="ron")!.available).toBe(8);
  });
 });

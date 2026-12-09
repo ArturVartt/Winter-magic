@@ -1,3 +1,4 @@
+import { figurineAvailability, shortage } from "@/config/figurines";
 import { Prisma, OrderStatus } from "@prisma/client";
 import { randomBytes } from "node:crypto";
 import { db } from "./db";
@@ -18,12 +19,20 @@ async function occupied(tx: Tx, eventId: string) {
  const r = await tx.order.aggregate({ where: { eventId, OR: [{ status: { in: ["paid", "verification"] } }, { status: "pending", expiresAt: { gt: new Date() } }] }, _sum: { quantity: true } });
  return r._sum.quantity || 0;
 }
+async function stock(tx: Tx, eventId: string) {
+ return figurineAvailability(await tx.order.findMany({ where: { eventId, status: "paid" }, select: { status: true, figurines: true } }));
+}
+async function checkFigurines(tx: Tx, eventId: string, ids: string[], quantity: number) {
+ if (ids.length !== quantity) throw new AppError(409, "Выберите по одной фигурке для каждого гостя.");
+ const missing = shortage(ids, await stock(tx, eventId));
+ if (missing) throw new AppError(409, "Недостаточно фигурок «" + missing.name + "». Осталось: " + missing.available + ". Выберите другую фигурку или согласуйте возврат.");
+}
 async function notify(tx: Tx, orderId: string, kind: string) { await tx.notification.create({ data: { orderId, kind } }); }
 export async function createOrder(input: BookingInput, eventId = event.id) {
  input = bookingSchema.parse(input);
  if (input.documentVersion !== legal.version) throw new AppError(409, "Документы обновились. Обновите страницу и ознакомьтесь с новой версией.");
  const token = accessToken(input.idempotencyKey);
- const fingerprint = hash(JSON.stringify({ eventId, name: input.name, phone: input.phone, quantity: input.quantity, documentVersion: input.documentVersion }));
+ const fingerprint = hash(JSON.stringify({ eventId, name: input.name, phone: input.phone, quantity: input.quantity, figurines: input.figurines, documentVersion: input.documentVersion }));
  return db.$transaction(async tx => {
   await lockEvent(tx, eventId);
   await expirePending(tx, eventId);
@@ -33,10 +42,11 @@ export async function createOrder(input: BookingInput, eventId = event.id) {
   if (settings.startsAt && settings.startsAt <= new Date()) throw new AppError(410, "Бронирование на это мероприятие закрыто.");
   if (process.env.APP_MODE === "live" && (!settings.startsAt || !settings.venueAddress)) throw new AppError(503, "Мероприятие ещё не готово к продаже билетов.");
   if (settings.capacity - await occupied(tx, eventId) < input.quantity) throw new AppError(409, "Недостаточно свободных мест. Уменьшите количество участников.");
+  await checkFigurines(tx, eventId, input.figurines, input.quantity);
   const order = await tx.order.create({ data: {
    eventId, number: "WM-" + randomBytes(5).toString("hex").toUpperCase(), tokenHash: hash(token),
    idempotencyKey: input.idempotencyKey, requestHash: fingerprint, name: input.name, phone: input.phone,
-   quantity: input.quantity, amountRub: settings.priceRub * input.quantity,
+   figurines: input.figurines, quantity: input.quantity, amountRub: settings.priceRub * input.quantity,
    expiresAt: new Date(Date.now() + settings.reservationMinutes * 60000),
    consents: { create: ["personal_data", "terms"].map(kind => ({ kind, documentVersion: input.documentVersion })) }
   } });
@@ -77,7 +87,7 @@ export async function availability(eventId = event.id) {
  return db.$transaction(async tx => {
   await lockEvent(tx, eventId); await expirePending(tx, eventId);
   const settings = await tx.event.findUniqueOrThrow({ where: { id: eventId } });
-  return { capacity: settings.capacity, available: Math.max(0, settings.capacity - await occupied(tx, eventId)), priceRub: settings.priceRub };
+  return { capacity: settings.capacity, available: Math.max(0, settings.capacity - await occupied(tx, eventId)), priceRub: settings.priceRub, figurines: await stock(tx, eventId) };
  });
 }
 export async function adminAction(orderId: string, action: AdminAction, actor: string) {
@@ -101,8 +111,13 @@ export async function adminAction(orderId: string, action: AdminAction, actor: s
     const settings = await tx.event.findUniqueOrThrow({ where: { id: order.eventId } });
     if (settings.capacity - await occupied(tx, order.eventId) < order.quantity) throw new AppError(409, "Для запоздавшего перевода нет мест. Согласуйте возврат и подтвердите его отдельно.");
    }
+   await checkFigurines(tx, order.eventId, order.figurines, order.quantity);
    await tx.payment.create({ data: { orderId, referenceHash, verifiedBy: actor } });
    data = { status: "paid", paidAt: new Date(), latePaymentReported: false };
+  } else if (action.action === "figurines") {
+   if (!["pending", "verification", "expired"].includes(order.status)) throw new AppError(409, "Менять фигурки можно только до подтверждения оплаты.");
+   await checkFigurines(tx, order.eventId, action.figurines, order.quantity);
+   data = { figurines: action.figurines }; detail = action.figurines.join(", ");
   } else if (action.action === "refund") {
    const referenceHash = bankReferenceHash(action.reference);
    if (order.status === "refunded") {
