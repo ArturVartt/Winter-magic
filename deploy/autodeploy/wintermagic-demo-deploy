@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+repo=/var/www/wintermagicpotter/Winter-magic
+state=/var/www/wintermagicpotter/deploy-state/autodeploy
+mkdir -p "$state"
+exec 9>"$state/lock"
+flock -n 9 || exit 0
+cd "$repo"
+export GIT_TERMINAL_PROMPT=0 COMPOSE_PROGRESS=plain
+docker_compose=(docker compose --project-name wintermagic-demo --env-file "$repo/.env" -f "$repo/compose.vps.yml")
+
+case "${SSH_ORIGINAL_COMMAND:-}" in
+    check)
+        curl --fail --silent --show-error --max-time 10 http://127.0.0.1:3100/api/health
+        exit 0
+        ;;
+esac
+if [[ ! "${SSH_ORIGINAL_COMMAND:-}" =~ ^deploy\ ([0-9a-f]{40})$ ]]; then
+    echo "Expected deploy <commit SHA>" >&2
+    exit 2
+fi
+revision=${BASH_REMATCH[1]}
+previous=$(cat "$state/current")
+[[ "$previous" =~ ^[0-9a-f]{7,40}$ ]]
+tip=$(git ls-remote https://github.com/ArturVartt/Winter-magic.git refs/heads/master | cut -f1)
+if [[ "$revision" != "$tip" ]]; then
+    echo "Skipping superseded revision $revision"
+    exit 0
+fi
+if [[ "$revision" == "$previous" ]]; then
+    echo "Demo is already at $revision"
+    exit 0
+fi
+if (( $(df -Pm /var/lib/docker | awk 'END { print $4 }') < 2200 )); then
+    echo "Deployment needs at least 2.2 GB free in Docker storage" >&2
+    exit 1
+fi
+
+work=$(mktemp -d "$state/release.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+docker load
+docker image inspect "winter-magic-app:$revision" "winter-magic-ops:$revision" >/dev/null
+
+write_override() {
+    cat > "$2" <<EOF
+services:
+  app:
+    image: winter-magic-app:$1
+  worker:
+    image: winter-magic-ops:$1
+  ops:
+    image: winter-magic-ops:$1
+EOF
+}
+
+write_override "$previous" "$state/previous.yml"
+write_override "$revision" "$state/candidate.yml"
+candidate=("${docker_compose[@]}" -f "$state/candidate.yml")
+rollback=("${docker_compose[@]}" -f "$state/previous.yml")
+"${candidate[@]}" config --quiet
+"${candidate[@]}" exec -T -i=false db pg_dump -U winter -d winter -Fc > "$work/pre-deploy.dump"
+test -s "$work/pre-deploy.dump"
+mv -- "$work/pre-deploy.dump" "$state/pre-deploy.dump"
+"${candidate[@]}" run --rm -T --no-deps ops npm run db:migrate
+
+if ! "${candidate[@]}" up -d --no-deps --wait --wait-timeout 120 app worker ||
+    ! curl --max-time 10 --fail --silent --show-error http://127.0.0.1:3100/api/health |
+        python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(d.get("status") != "ok" or d.get("mode") != "demo")'; then
+    echo "Deployment failed. Restoring previous app and worker images." >&2
+    "${rollback[@]}" up -d --no-deps --wait --wait-timeout 120 app worker
+    exit 1
+fi
+
+obsolete=$(cat "$state/previous" 2>/dev/null || true)
+printf '%s\n' "$previous" > "$state/previous"
+printf '%s\n' "$revision" > "$state/current.new"
+mv -- "$state/current.new" "$state/current"
+cp -- "$state/candidate.yml" "$state/active.yml"
+if [[ "$obsolete" =~ ^[0-9a-f]{40}$ && "$obsolete" != "$revision" && "$obsolete" != "$previous" ]]; then
+    docker image rm "winter-magic-app:$obsolete" "winter-magic-ops:$obsolete" || true
+fi
+echo "Demo updated to $revision"

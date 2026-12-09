@@ -1,0 +1,63 @@
+name: Deploy Winter Magic demo
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wintermagic-demo
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Build and test
+        run: |
+          docker build --target ops --tag "winter-magic-ops:$GITHUB_SHA" .
+          docker run --rm "winter-magic-ops:$GITHUB_SHA" npm test
+          docker build --target runner --tag "winter-magic-app:$GITHUB_SHA" .
+
+      - name: Deploy demo to VPS
+        env:
+          DEPLOY_KEY: ${{ secrets.WINTERMAGIC_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.WINTERMAGIC_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$DEPLOY_KEY" && test -n "$KNOWN_HOSTS"
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          unset DEPLOY_KEY KNOWN_HOSTS
+          export SSH_OPTIONS_FILE="$ssh_dir/config"
+          cat > "$SSH_OPTIONS_FILE" <<EOF
+          Host wintermagic-demo
+            HostName 64.188.98.42
+            User root
+            IdentityFile $ssh_dir/key
+            UserKnownHostsFile $ssh_dir/known_hosts
+            StrictHostKeyChecking yes
+            IdentitiesOnly yes
+            BatchMode yes
+            ServerAliveInterval 15
+          EOF
+          # Sending a newer commit is left to that commit's own workflow.
+          if [ "$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/master | cut -f1)" != "$GITHUB_SHA" ]; then
+            echo "Skipping superseded commit"
+            exit 0
+          fi
+          docker save "winter-magic-app:$GITHUB_SHA" "winter-magic-ops:$GITHUB_SHA" |
+            gzip -1 |
+            ssh -T -F "$SSH_OPTIONS_FILE" wintermagic-demo "deploy $GITHUB_SHA"
