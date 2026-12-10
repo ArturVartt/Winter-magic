@@ -16,8 +16,3 @@ export function verifyPassword(password: string, stored: string) {
  if (!salt || !key || password.length > 256) return false;
  return secureEqual(scryptSync(password, salt, 64).toString("hex"), key);
 }
-export function bankReferenceHash(reference: string) {
- const secret = process.env.TOKEN_SECRET;
- if (!secret) throw new Error("TOKEN_SECRET missing");
- return createHmac("sha256", secret).update("bank:" + reference.trim().toUpperCase().replace(/\s+/g, "")).digest("hex");
-}

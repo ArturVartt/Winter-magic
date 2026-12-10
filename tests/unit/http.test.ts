@@ -15,8 +15,11 @@ describe("request boundaries",()=>{
   await expect(readJson(new Request("https://event.example",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({value:"x".repeat(17000)})}))).rejects.toThrow("Слишком");
  });
  it("Telegram rejects unknown organizers and wrong chats before processing data",async()=>{
-  vi.stubEnv("APP_MODE","live");vi.stubEnv("TELEGRAM_ENABLED","true");vi.stubEnv("TELEGRAM_LEGAL_REVIEWED","true");vi.stubEnv("TELEGRAM_ALLOWED_IDS","123");vi.stubEnv("TELEGRAM_CHAT_ID","-100");
-  await expect(handleTelegram({update_id:1,message:{from:{id:999},chat:{id:-100},text:"/confirm WM-0000000000 BANK-001"}})).rejects.toThrow("Доступ");
-  await expect(handleTelegram({update_id:1,message:{from:{id:123},chat:{id:-999},text:"/confirm WM-0000000000 BANK-001"}})).rejects.toThrow("Доступ");
+  vi.stubEnv("APP_MODE","live");vi.stubEnv("TELEGRAM_ENABLED","true");vi.stubEnv("TELEGRAM_LEGAL_REVIEWED","true");vi.stubEnv("TELEGRAM_ALLOWED_IDS","123");vi.stubEnv("TELEGRAM_CHAT_ID","123");
+  const click = (id: number, chatId: number, type: string) => ({
+   update_id: 1, callback_query: { id: "click", from: { id }, data: "b:approve:WM-0000000000:0", message: {chat:{id:chatId,type}, message_id:7} }
+  });
+  await expect(handleTelegram(click(999,123,"private"))).rejects.toThrow("Доступ");
+  await expect(handleTelegram(click(123,-999,"group"))).rejects.toThrow("Доступ");
  });
 });

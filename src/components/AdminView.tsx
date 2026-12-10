@@ -1,118 +1,424 @@
 "use client";
-import { useState, useEffect, useCallback, type FormEvent } from "react";
-import { figurineAvailability, figurineSummary, figurines, shortage } from "@/config/figurines";
-import { Search, RefreshCw, LogOut, X, Plus, Minus } from "lucide-react";
-import { money, statusLabels, stamp } from "@/lib/format";
-type Audit = { id: string; actor: string; action: string; detail?: string | null; createdAt: string };
-type DataRequest = { id: string; kind: string; status: string; createdAt: string; resolution?: string | null };
-type AdminOrder = { figurines?: string[]; id: string; number: string; name: string | null; phone: string | null; senderName?: string | null; quantity: number; amountRub: number; status: string; createdAt: string; arrived: number; latePaymentReported: boolean; requests: DataRequest[]; audits: Audit[] };
-type Stats = { capacity: number; paid: number; reserved: number; available: number; arrived: number; revenue: number; verification: number };
-const demoOrders: AdminOrder[] = [
- { id: "demo-1", number: "WM-DEMO01", name: "Тестовый гость А", phone: "Тестовый контакт", quantity: 2, figurines: ["hagrid", "harry"], amountRub: 2998, status: "verification", createdAt: "2026-12-08T15:00:00+03:00", arrived: 0, latePaymentReported: false, requests: [], audits: [] },
- { id: "demo-2", number: "WM-DEMO02", name: "Тестовый гость Б", phone: "Тестовый контакт", quantity: 3, figurines: ["ron", "ron", "malfoy"], amountRub: 4497, status: "paid", createdAt: "2026-12-08T14:00:00+03:00", arrived: 1, latePaymentReported: false, requests: [], audits: [] },
- { id: "demo-3", number: "WM-DEMO03", name: "Тестовый гость В", phone: "Тестовый контакт", quantity: 1, figurines: ["hermione"], amountRub: 1499, status: "pending", createdAt: "2026-12-08T15:10:00+03:00", arrived: 0, latePaymentReported: false, requests: [], audits: [] }
-];
-const actionLabels: Record<string, string> = { figurines: "Изменение фигурок", confirm: "Подтвердить оплату", reject: "Отклонить оплату", cancel: "Отменить заказ", refund: "Подтвердить возврат", anonymize: "Обезличить данные", resolveRequest: "Закрыть обращение", attendance: "Отметка посещения", payment_reported: "Заявление об оплате", late_payment_reported: "Запоздавший перевод" };
+
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { event } from "@/config/event";
+import { figurineSummary, figurines, type FigurineId } from "@/config/figurines";
+import {
+ bookingLabels, bookingStats, bookingTransition, calculateInventory, cancelLabels, checkInventoryLimits,
+ hasTicket, initialStock, isOpen, maxGuestsPerOrder, paymentLabels, reservationDeadline, type BookingState, type Stock
+} from "@/lib/booking-state";
+import { money, stamp } from "@/lib/format";
+import { adminActionSchema, inventorySchema, type AdminAction } from "@/lib/validation";
+
+type Request = { id: string; kind: string; status: string; resolution: string | null };
+type Audit = { id: string; actor: string; action: string; detail: string | null; createdAt: string };
+type AdminOrder = Omit<BookingState, "expiresAt"> & {
+ id: string; number: string; name: string | null; phone: string | null; telegramUsername: string | null;
+ expiresAt: string; createdAt: string; version: number; anonymizedAt: string | null;
+ requests: Request[]; audits: Audit[]; telegramDelivery: { sentAt: string | null; attempts: number } | null;
+};
+type InventorySettings = { capacity: number; figurineStock: Stock };
+type Dashboard = { orders: AdminOrder[]; stats: ReturnType<typeof bookingStats> };
+type PromptAction = "approve" | "markPaid" | "cancel" | "latePayment" | "refund" | "closeLegacy" | "anonymize" | "resolveRequest";
+type Prompt = { action: PromptAction; expectedVersion: number; requestId?: string };
+const actions: Record<string, string> = {
+ created: "Заявка создана", expire: "Резерв истёк", startReview: "Взяли в работу",
+ awaitPayment: "Ожидает оплаты", approve: "Одобрить", markPaid: "Отметить оплату", cancel: "Отменить заказ",
+ restore: "Восстановить резерв", latePayment: "Отметить запоздавший перевод", refund: "Подтвердить возврат",
+ edit: "Состав изменён", closeLegacy: "Закрыть без оплаты", attendance: "Отметка посещения",
+ anonymize: "Обезличить данные", resolveRequest: "Закрыть обращение"
+};
+const promptText: Record<PromptAction, string> = {
+ approve: "Деньги получены. Подтверждаю бронь.",
+ markPaid: "Деньги получены. Бронь пока не подтверждаю.",
+ cancel: "Подтверждаю отмену заказа.",
+ latePayment: "Деньги получены после закрытия заказа. Перевод нужно вернуть.",
+ refund: "Я выполнил возврат и проверил, что перевод проведён.",
+ closeLegacy: "Сверил старый заказ. Перевод не поступал.",
+ anonymize: "Подтверждаю необратимое обезличивание данных.",
+ resolveRequest: "Подтверждаю решение по обращению."
+};
+
+function demoOrders(): AdminOrder[] {
+ const now = new Date();
+ const common = {
+  name: "Тестовый гость", phone: "Тестовый контакт", telegramUsername: "demo_winter_guest",
+  expiresAt: reservationDeadline(now, null).toISOString(), createdAt: now.toISOString(), version: 0,
+  anonymizedAt: null, cancelReason: null, requests: [], audits: [],
+  telegramDelivery: { sentAt: now.toISOString(), attempts: 1 }
+ };
+ return [
+  { ...common, id: "demo-1", number: "WM-DEMO01", bookingStatus: "new", paymentStatus: "unpaid",
+   quantity: 2, figurines: ["hagrid", "harry"], amountRub: 2 * event.priceRub, arrived: 0 },
+  { ...common, id: "demo-2", number: "WM-DEMO02", bookingStatus: "confirmed", paymentStatus: "paid",
+   quantity: 3, figurines: ["ron", "ron", "malfoy"], amountRub: 3 * event.priceRub, arrived: 1 },
+  { ...common, id: "demo-3", number: "WM-DEMO03", bookingStatus: "waiting_payment", paymentStatus: "unpaid",
+   quantity: 1, figurines: ["hermione"], amountRub: event.priceRub, arrived: 0 }
+ ];
+}
+
+async function adminFetch<T>(path: string, method = "GET", data?: unknown): Promise<T> {
+ const response = await fetch(path, {
+  cache: "no-store", method,
+  ...(data !== undefined ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) } : {})
+ });
+ const result = await response.json();
+ if (!response.ok) throw new Error(result.error || "Не удалось выполнить действие.");
+ return result;
+}
+
+function InventoryPanel({ stats, busy, onSave }: {
+ stats: Dashboard["stats"]; busy: boolean; onSave: (input: InventorySettings) => Promise<boolean>;
+}) {
+ const [draft, setDraft] = useState<{ capacity: string; figurineStock: Record<FigurineId, string> } | null>(null);
+ function edit() {
+  setDraft({ capacity: String(stats.capacity), figurineStock: Object.fromEntries(stats.figurines.map(f => [f.id, String(f.stock)])) as Record<FigurineId, string> });
+ }
+ async function save(e: FormEvent) {
+  e.preventDefault();
+  if (!draft) return;
+  const parsed = inventorySchema.safeParse({
+   capacity: Number(draft.capacity), figurineStock: Object.fromEntries(figurines.map(f => [f.id, Number(draft.figurineStock[f.id])]))
+  });
+  if (parsed.success && await onSave(parsed.data)) setDraft(null);
+ }
+ return <section className="panel" aria-labelledby="stock-heading">
+  <h2 id="stock-heading">Остатки фигурок</h2>
+  <p>{stats.figurines.map(f => `${f.name}: ${f.available} из ${f.stock}`).join(" · ")}</p>
+  {!draft ? <button className="text-cta" onClick={edit}>Изменить вместимость и запасы</button> : <form onSubmit={save}>
+   <div className="field"><label htmlFor="capacity">Общая вместимость</label>
+    <input id="capacity" type="number" min={1} max={10000} required value={draft.capacity} onChange={e => setDraft({...draft, capacity: e.target.value})}/>
+   </div>
+   {figurines.map(f => <div className="field" key={f.id}>
+    <label htmlFor={"stock-" + f.id}>Всего: {f.name}</label>
+    <input id={"stock-" + f.id} type="number" min={0} max={10000} required value={draft.figurineStock[f.id]}
+     onChange={e => setDraft({...draft, figurineStock: {...draft.figurineStock, [f.id]: e.target.value}})}/>
+   </div>)}
+   <div className="order-actions">
+    <button className="button button-small" disabled={busy}>Сохранить запасы</button>
+    <button className="button button-outline button-small" type="button" onClick={() => setDraft(null)}>Назад</button>
+   </div>
+  </form>}
+ </section>;
+}
+
+function OrderEditor({ order, busy, onSave }: {
+ order: AdminOrder; busy: boolean; onSave: (input: AdminAction) => Promise<boolean>;
+}) {
+ const [draft, setDraft] = useState<{ version: number; figurines: string[] } | null>(null);
+ if (!draft) return <button className="text-cta" disabled={busy} onClick={() => setDraft({
+  version: order.version, figurines: Array.from({ length: order.quantity }, (_, i) => order.figurines[i] ?? "")
+ })}>Изменить состав</button>;
+ return <form className="figurine-selection" onSubmit={async e => {
+  e.preventDefault();
+  const parsed = adminActionSchema.safeParse({ action: "edit", expectedVersion: draft.version, quantity: draft.figurines.length, figurines: draft.figurines });
+  if (parsed.success && await onSave(parsed.data)) setDraft(null);
+ }}>
+  <div className="field"><label htmlFor="edit-quantity">Количество гостей</label>
+   <select id="edit-quantity" value={draft.figurines.length} onChange={e => setDraft({
+    ...draft, figurines: Array.from({ length: Number(e.target.value) }, (_, i) => draft.figurines[i] ?? "")
+   })}>{Array.from({ length: maxGuestsPerOrder }, (_, i) => <option key={i}>{i + 1}</option>)}</select>
+  </div>
+  {draft.figurines.map((id, i) => <div className="field" key={i}>
+   <label htmlFor={"admin-figurine-" + i}>Фигурка для гостя {i + 1}</label>
+   <select id={"admin-figurine-" + i} required value={id} onChange={e => setDraft({
+    ...draft, figurines: draft.figurines.map((value, index) => index === i ? e.target.value : value)
+   })}>
+    <option value="">Выберите фигурку</option>
+    {figurines.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+   </select>
+  </div>)}
+  <div className="order-actions">
+   <button className="button button-small" disabled={busy || draft.version !== order.version}>Сохранить выбор</button>
+   <button className="button button-outline button-small" type="button" onClick={() => setDraft(null)}>Назад</button>
+  </div>
+  {draft.version !== order.version && <p>Заказ изменился. Откройте редактирование заново.</p>}
+ </form>;
+}
+
 export function AdminView({ demo }: { demo: boolean }) {
- const [orders, setOrders] = useState<AdminOrder[]>(demo ? demoOrders : []);
- const [stats, setStats] = useState<Stats | null>(null); const [loggedIn, setLoggedIn] = useState(demo);
- const [loading, setLoading] = useState(!demo); const [busy, setBusy] = useState(false);
- const [error, setError] = useState(""); const [notice, setNotice] = useState("");
- const [search, setSearch] = useState(""); const [status, setStatus] = useState("all"); const [tab, setTab] = useState("orders");
- const [figurineDraft, setFigurineDraft] = useState<string[] | null>(null);
- const [selectedId, setSelectedId] = useState<string | null>(null); const [action, setAction] = useState("");
- const [reference, setReference] = useState(""); const [checked, setChecked] = useState(false); const [reason, setReason] = useState(""); const [requestId, setRequestId] = useState("");
- const [username, setUsername] = useState(""); const [password, setPassword] = useState("");
- const [usedRefs, setUsedRefs] = useState<Record<string, string>>({});
+ const [orders, setOrders] = useState<AdminOrder[]>(() => demo ? demoOrders() : []);
+ const [stats, setStats] = useState<Dashboard["stats"] | null>(null);
+ const [settings, setSettings] = useState<InventorySettings>({ capacity: event.capacity, figurineStock: initialStock });
+ const [loggedIn, setLoggedIn] = useState(demo);
+ const [loading, setLoading] = useState(!demo);
+ const [busy, setBusy] = useState(false);
+ const [error, setError] = useState("");
+ const [notice, setNotice] = useState("");
+ const [search, setSearch] = useState("");
+ const [bookingFilter, setBookingFilter] = useState("");
+ const [paymentFilter, setPaymentFilter] = useState("");
+ const [tab, setTab] = useState("orders");
+ const [selectedId, setSelectedId] = useState<string | null>(null);
+ const [prompt, setPrompt] = useState<Prompt | null>(null);
+ const [ticketUrl, setTicketUrl] = useState("");
+ const [username, setUsername] = useState("");
+ const [password, setPassword] = useState("");
+ const linkHandled = useRef(false);
+ const requestSequence = useRef(0);
+ const now = new Date();
+ const demoInventory = calculateInventory(orders, settings.capacity, settings.figurineStock, now);
+ const derived = demo ? bookingStats(orders, demoInventory, now) : stats;
+ const selected = orders.find(order => order.id === selectedId);
+
  const load = useCallback(async () => {
   if (demo) return;
-  try { const r = await fetch("/api/admin/orders", { cache: "no-store" }); if (r.status === 401) { setLoggedIn(false); return; } const data = await r.json(); if (!r.ok) throw new Error(data.error);
-   setOrders(data.orders); setStats(data.stats); setLoggedIn(true);
-   const number = new URLSearchParams(window.location.search).get("order"); if (number) { const found = data.orders.find((o: AdminOrder) => o.number === number); if (found) setSelectedId(found.id); }
-  } catch(e) { setError(e instanceof Error ? e.message : "Не удалось загрузить заказы."); } finally { setLoading(false); }
- }, [demo]);
- useEffect(() => { void load(); const interval = setInterval(() => { if (!document.hidden) void load(); }, 20000); return () => clearInterval(interval); }, [load]);
- async function signIn(e: FormEvent) {
-  e.preventDefault(); setBusy(true); setError("");
-  try { const r = await fetch("/api/admin/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username, password }) }); const result = await r.json(); if (!r.ok) throw new Error(result.error); setPassword(""); await load(); }
-  catch(e) { setError(e instanceof Error ? e.message : "Не удалось войти."); } finally { setBusy(false); }
- }
- async function signOut() { try { const r = await fetch("/api/admin/login", { method: "DELETE" }); if (!r.ok) throw new Error(); setLoggedIn(false); setOrders([]); setStats(null); } catch { setError("Не удалось выйти. Попробуйте ещё раз."); } }
- function select(id: string) { setFigurineDraft(null); setSelectedId(id); setAction(""); setChecked(false); setError(""); setNotice(""); setTimeout(() => document.getElementById("order-details")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); }
- function chooseAction(next: string) { setAction(next); setChecked(false); setReference(""); setReason(""); setError(""); }
- const selected = orders.find(o => o.id === selectedId);
- const selectedFigurines = figurineDraft ?? selected?.figurines ?? [];
- async function perform(payload: Record<string, unknown>) {
-  if (!selected) return;
-  setBusy(true); setError(""); setNotice("");
+  const sequence = ++requestSequence.current;
   try {
-   if (demo) {
-    const next = { ...selected }; const kind = String(payload.action);
-    if (kind === "attendance") {
-     const arrived = next.arrived + Number(payload.delta);
-     if (next.status !== "paid" || arrived < 0 || arrived > next.quantity || next.arrived !== payload.expected) throw new Error("Недопустимая отметка посещения.");
-     next.arrived = arrived;
-    } else if (kind === "confirm") {
-     const ref = String(payload.reference).toUpperCase();
-     if (usedRefs[ref] && usedRefs[ref] !== selected.id) throw new Error("Этот идентификатор перевода уже использован.");
-     const missing = shortage(next.figurines || [], figurineAvailability(orders)); if (missing) throw new Error("Недостаточно фигурок: " + missing.name);
-     setUsedRefs(v => ({ ...v, [ref]: selected.id })); next.status = "paid";
-    } else if (kind === "figurines") { const ids = payload.figurines as string[]; const missing = shortage(ids, figurineAvailability(orders)); if (missing) throw new Error("Недостаточно фигурок: " + missing.name); next.figurines = ids;
-    } else if (kind === "refund") { if (next.arrived) throw new Error("Сначала проверьте отметки посещения."); next.status = "refunded"; }
-    else if (kind === "cancel" || kind === "reject") next.status = "cancelled";
-    else if (kind === "anonymize") { next.name = null; next.phone = null; }
-    next.audits = [{ id: crypto.randomUUID(), actor: "demo-organizer", action: kind, createdAt: new Date().toISOString(), detail: kind === "attendance" ? "Изменение: " + payload.delta : null }, ...next.audits];
-    setOrders(all => all.map(o => o.id === next.id ? next : o));
-   } else {
-    const r = await fetch("/api/admin/orders/" + selected.id, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-    const data = await r.json(); if (!r.ok) throw new Error(data.error); await load();
+   const response = await fetch("/api/admin/orders", { cache: "no-store" });
+   if (sequence !== requestSequence.current) return;
+   if (response.status === 401) {
+    setLoggedIn(false); setOrders([]); setStats(null); setSelectedId(null); setTicketUrl("");
+    return;
    }
-   setFigurineDraft(null); setNotice("Действие выполнено и записано в журнал."); setAction(""); setChecked(false);
-  } catch(e) { setError(e instanceof Error ? e.message : "Не удалось выполнить действие."); } finally { setBusy(false); }
+   const result = await response.json() as Dashboard & { error?: string };
+   if (sequence !== requestSequence.current) return;
+   if (!response.ok) throw new Error(result.error);
+   setOrders(result.orders); setStats(result.stats); setLoggedIn(true);
+   if (!linkHandled.current) {
+    linkHandled.current = true;
+    const number = new URLSearchParams(location.search).get("order");
+    const found = number && result.orders.find(order => order.number === number);
+    if (found) setSelectedId(found.id);
+   }
+  } catch (e) { setError(e instanceof Error ? e.message : "Не удалось загрузить заказы."); }
+  finally { setLoading(false); }
+ }, [demo]);
+
+ useEffect(() => {
+  if (demo) return;
+  void load();
+  const interval = setInterval(() => { if (!document.hidden) void load(); }, 15000);
+  return () => clearInterval(interval);
+ }, [demo, load]);
+ useEffect(() => { if (selectedId) document.getElementById("order-details")?.scrollIntoView({ block: "start" }); }, [selectedId]);
+
+ async function run(task: () => Promise<void>, success?: string) {
+  setBusy(true); setError(""); setNotice("");
+  try { await task(); if (success) setNotice(success); return true; }
+  catch (e) { setError(e instanceof Error ? e.message : "Не удалось выполнить действие."); return false; }
+  finally { setBusy(false); }
  }
- function submitAction(e: FormEvent) {
-  e.preventDefault(); if (!checked) return;
-  const payload: Record<string, unknown> = { action, checked: true };
-  if (["confirm", "refund"].includes(action)) payload.reference = demo ? "DEMO-BANK-" + selectedId : reference;
-  if (["anonymize", "resolveRequest"].includes(action)) payload.reason = demo ? "Демонстрационное решение организатора" : reason;
-  if (action === "resolveRequest") payload.requestId = requestId;
-  void perform(payload);
+
+ function perform(action: AdminAction) {
+  if (!selected) return Promise.resolve(false);
+  return run(async () => {
+   if (!demo) {
+    try { await adminFetch("/api/admin/orders/" + selected.id, "POST", action); }
+    finally { await load(); }
+   } else {
+    if (selected.version !== action.expectedVersion) throw new Error("Заказ уже изменился.");
+    if (action.action === "retryTelegram") {
+     setOrders(current => current.map(order => order.id === selected.id
+      ? { ...order, telegramDelivery: { sentAt: now.toISOString(), attempts: 1 } } : order));
+    } else {
+     let next = { ...selected };
+     if (action.action === "anonymize") {
+      if (selected.bookingStatus !== "cancelled" || selected.paymentStatus === "refund_pending" || selected.cancelReason === "legacy_review") {
+       throw new Error("Сначала завершите заказ и расчёты.");
+      }
+      next = {...next, name: null, phone: null, telegramUsername: null, anonymizedAt: now.toISOString()};
+     } else if (action.action === "resolveRequest") {
+      next.requests = next.requests.map(request => request.id === action.requestId
+       ? {...request, status: "resolved", resolution: action.reason} : request);
+     } else {
+      const patch = bookingTransition(selected, action, {
+       now, startsAt: null,
+       inventory: calculateInventory(orders.filter(order => order.id !== selected.id), settings.capacity, settings.figurineStock, now)
+      });
+      next = {...next, ...patch, expiresAt: patch.expiresAt ? new Date(patch.expiresAt).toISOString() : selected.expiresAt};
+     }
+     next.version++;
+     next.audits = [{ id: crypto.randomUUID(), actor: "demo", action: action.action, detail: null, createdAt: now.toISOString() }, ...next.audits];
+     setOrders(current => current.map(order => order.id === next.id ? next : order));
+    }
+   }
+   setPrompt(null); setTicketUrl("");
+  }, action.action === "retryTelegram" ? "Карточка поставлена в очередь." : "Заказ обновлён.");
  }
- const derived = demo ? {
-  capacity: 20, paid: orders.filter(o => o.status === "paid").reduce((n,o) => n + o.quantity,0),
-  reserved: orders.filter(o => ["pending","verification"].includes(o.status)).reduce((n,o) => n + o.quantity,0),
-  available: 20 - orders.filter(o => ["pending","verification","paid"].includes(o.status)).reduce((n,o) => n + o.quantity,0),
-  arrived: orders.reduce((n,o) => n + o.arrived,0), revenue: orders.filter(o => o.status === "paid").reduce((n,o) => n + o.amountRub,0),
-  verification: orders.filter(o => o.status === "verification" || o.latePaymentReported).length
- } : stats;
+
+ async function saveSettings(input: InventorySettings) {
+  return run(async () => {
+   if (demo) {
+    checkInventoryLimits(orders, input.capacity, input.figurineStock, now);
+    setSettings(input);
+   } else {
+    await adminFetch("/api/admin/orders", "PATCH", input);
+    await load();
+   }
+  }, "Запасы обновлены.");
+ }
+
+ async function copyTicket(order: AdminOrder) {
+  await run(async () => {
+   const path = demo ? "/order/demo?guests=" + order.quantity + "&figurines=" +
+    encodeURIComponent(order.figurines.join(",")) + "&ticket=1"
+    : (await adminFetch<{ path: string }>("/api/admin/orders/" + order.id)).path;
+   const url = new URL(path, location.origin).href;
+   setTicketUrl(url);
+   try { await navigator.clipboard.writeText(url); setNotice("Ссылка на билет скопирована."); }
+   catch { setNotice("Скопируйте ссылку из поля под заказом."); }
+  });
+ }
+
  if (loading) return <main className="wrap empty-page" id="main"><p role="status">Загружаем кабинет…</p></main>;
- if (!loggedIn) return <main id="main" className="wrap"><form onSubmit={signIn} className="panel login-panel"><p className="eyebrow">Только для организаторов</p><h1>За кулисами.</h1><div className="field"><label htmlFor="username">Логин</label><input id="username" autoComplete="username" required maxLength={64} value={username} onChange={e => setUsername(e.target.value)}/></div><div className="field"><label htmlFor="password">Пароль</label><input id="password" type="password" autoComplete="current-password" required maxLength={256} value={password} onChange={e => setPassword(e.target.value)}/></div>{error && <p className="error" role="alert">{error}</p>}<button className="button full" disabled={busy}>{busy ? "Входим…" : "Войти в кабинет"}</button></form></main>;
- const visible = orders.filter(o => (status === "all" || o.status === status) && (tab !== "review" || o.status === "verification" || o.latePaymentReported) && [o.number,o.name,o.phone].some(s => s?.toLowerCase().includes(search.toLowerCase())));
+ if (!loggedIn) return <main id="main" className="wrap">
+  <form className="panel login-panel" onSubmit={e => {
+   e.preventDefault();
+   void run(async () => { await adminFetch("/api/admin/login", "POST", { username, password }); setPassword(""); await load(); });
+  }}>
+   <h1>Кабинет организатора</h1>
+   <div className="field"><label htmlFor="username">Логин</label><input id="username" autoComplete="username" required maxLength={64} value={username} onChange={e => setUsername(e.target.value)}/></div>
+   <div className="field"><label htmlFor="password">Пароль</label><input id="password" type="password" autoComplete="current-password" required maxLength={256} value={password} onChange={e => setPassword(e.target.value)}/></div>
+   {error && <p className="error" role="alert">{error}</p>}
+   <button className="button full" disabled={busy}>Войти в кабинет</button>
+  </form>
+ </main>;
+
+ const query = search.trim().toLowerCase().replace(/^@/, "");
+ const phoneQuery = /^[\d+()\s-]{4,}$/.test(query) ? query.replace(/\D/g, "") : "";
+ const visible = orders.filter(order =>
+  (!bookingFilter || order.bookingStatus === bookingFilter) && (!paymentFilter || order.paymentStatus === paymentFilter) &&
+  (tab !== "checkin" || hasTicket(order)) &&
+  (tab !== "review" || order.bookingStatus === "new" || order.cancelReason === "legacy_review" || order.paymentStatus === "refund_pending") &&
+  (!query || [order.number, order.name, order.phone, order.telegramUsername].some(value => value?.toLowerCase().includes(query)) ||
+   (phoneQuery && order.phone?.replace(/\D/g, "").includes(phoneQuery)))
+ );
+ const open = selected && isOpen(selected.bookingStatus);
+ const unpaid = selected?.paymentStatus === "unpaid";
+ const paid = selected?.paymentStatus === "paid";
+ const cancelled = selected?.bookingStatus === "cancelled";
+ const choose = (action: PromptAction, requestId?: string) => {
+  if (selected) setPrompt({ action, expectedVersion: selected.version, requestId });
+ };
+ function submitPrompt(e: FormEvent<HTMLFormElement>) {
+  e.preventDefault();
+  if (!prompt) return;
+  const data = new FormData(e.currentTarget);
+  const payload = {
+   action: prompt.action, expectedVersion: prompt.expectedVersion, checked: data.get("checked") === "on",
+   ...(prompt.requestId && { requestId: prompt.requestId }),
+   ...(["anonymize", "resolveRequest"].includes(prompt.action) && { reason: data.get("reason") })
+  };
+  const parsed = adminActionSchema.safeParse(payload);
+  if (parsed.success) void perform(parsed.data);
+  else setError("Проверьте поля и подтвердите действие.");
+ }
+
  return <main id="main" className="admin-page wrap">
- {demo && <div className="notice">Демонстрационный кабинет · Все заказы и контакты вымышлены. Изменения действуют только до обновления страницы.</div>}
- <div className="admin-heading"><div><p className="eyebrow">Кабинет организатора</p><h1>Всё готово к вечеру.</h1></div>{!demo && <button className="button button-outline" onClick={signOut}><LogOut size={16} style={{ marginRight: 8 }}/>Выйти</button>}</div>
- <div className="admin-tabs" role="tablist" aria-label="Разделы кабинета">{[["orders","Заказы"],["review","На проверке" + (derived ? " · " + derived.verification : "")],["checkin","Встречаем гостей"]].map(([key,label]) => <button key={key} role="tab" aria-selected={tab === key} onClick={() => { setTab(key); setStatus("all"); }}>{label}</button>)}</div>
- {derived && <div className="stats">{[["Оплачено мест",derived.paid + " / " + derived.capacity],["В резерве",derived.reserved],["Доступно",derived.available],["Пришли",derived.arrived],["Выручка",money(derived.revenue)],["На проверке",derived.verification]].map(([label,value]) => <div className="stat" key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>}
- <section className="panel"><h2>Остатки фигурок</h2><p>{figurineAvailability(orders).map(f => f.name + ": " + f.available + " из " + f.stock).join(" · ")}</p></section>
- <div className="admin-toolbar"><div className="field"><label htmlFor="order-search"><Search size={14} style={{ display: "inline", marginRight: 7 }}/>{tab === "checkin" ? "Номер билета, имя или телефон гостя" : "Найти заказ"}</label><input id="order-search" placeholder="Например, WM-DEMO02" value={search} onChange={e => setSearch(e.target.value)}/></div><div className="field"><label htmlFor="status-filter">Статус</label><select id="status-filter" value={status} onChange={e => setStatus(e.target.value)}><option value="all">Все статусы</option>{Object.entries(statusLabels).map(([v,l]) => <option key={v} value={v}>{l}</option>)}</select></div></div>
- {!demo && <button className="text-cta" onClick={load}><RefreshCw size={14} style={{ display: "inline", marginRight: 7 }}/>Обновить</button>}
- <table className="admin-table"><thead><tr><th>Заказ / бронирование</th><th>Гость</th><th>Участники / сумма</th><th>Статус</th><th>Пришли</th></tr></thead><tbody>{visible.map(o => <tr key={o.id}><td><button className="order-row-button" onClick={() => select(o.id)}>{o.number}</button><small>{stamp(o.createdAt)}</small></td><td>{o.name || "Данные удалены"}<small>{o.phone || "—"}</small></td><td>{o.quantity} чел.<small>{money(o.amountRub)}</small></td><td><span className={"status status-" + o.status}>{statusLabels[o.status]}</span>{o.latePaymentReported && <small>Запоздавший перевод</small>}{o.requests.some(r => r.status === "open") && <small>Обращение о данных</small>}</td><td>{o.arrived} / {o.quantity}</td></tr>)}</tbody></table>
- {!visible.length && <p className="no-results">Заказы не найдены. Измените поиск или фильтр.</p>}
- {error && <p className="error" role="alert">{error}</p>}{notice && <p className="success" role="status">{notice}</p>}
- {selected && <section className="panel admin-detail" id="order-details"><div className="admin-detail-head"><h2>Заказ {selected.number}</h2><button className="icon-button" aria-label="Закрыть заказ" onClick={() => setSelectedId(null)}><X size={20}/></button></div><div className="admin-detail-grid"><div><dl className="detail-list"><div><dt>Гость</dt><dd>{selected.name || "Данные удалены"}</dd></div><div><dt>Телефон</dt><dd>{selected.phone || "—"}</dd></div><div><dt>Имя отправителя</dt><dd>{selected.senderName || "Не указано"}</dd></div><div><dt>Фигурки</dt><dd>{figurineSummary(selected.figurines)}</dd></div><div><dt>Участников</dt><dd>{selected.quantity}</dd></div><div><dt>Сумма</dt><dd>{money(selected.amountRub)}</dd></div><div><dt>Статус</dt><dd>{statusLabels[selected.status]}</dd></div></dl>
- {["pending","verification","expired"].includes(selected.status) && <div className="figurine-selection"><h2>Выбор фигурок</h2><p>Изменяйте выбор после согласования с гостем. Сохраните изменения перед подтверждением оплаты.</p>{Array.from({ length: selected.quantity }, (_, i) => <div className="field" key={i}><label htmlFor={"admin-figurine-" + i}>Фигурка для гостя {i + 1}</label><select id={"admin-figurine-" + i} disabled={busy || action === "confirm"} value={selectedFigurines[i] || ""} onChange={e => { const ids = Array.from({ length: selected.quantity }, (_, j) => selectedFigurines[j] || ""); ids[i] = e.target.value; setFigurineDraft(ids); }}><option value="">Выберите фигурку</option>{figurines.map(f => <option value={f.id} key={f.id}>{f.name}</option>)}</select></div>)}<button className="button button-small" disabled={busy || selectedFigurines.length !== selected.quantity || selectedFigurines.some(id => !id)} onClick={() => perform({ action: "figurines", figurines: selectedFigurines })}>Сохранить выбор</button></div>}
- {selected.status === "paid" && <><h2>Встречаем гостей</h2><div className="attendance-control"><button className="icon-button" aria-label="Отменить ошибочную отметку" disabled={busy || selected.arrived === 0} onClick={() => perform({ action: "attendance", delta: -1, expected: selected.arrived })}><Minus size={18}/></button><span>{selected.arrived} из {selected.quantity} пришли</span><button className="button button-small" disabled={busy || selected.arrived >= selected.quantity} onClick={() => perform({ action: "attendance", delta: 1, expected: selected.arrived })}><Plus size={16} style={{ marginRight: 6 }}/>Отметить участника</button></div><p>Отменяйте отметку только для исправления ошибки. Все изменения сохраняются в журнале.</p></>}
- <div className="order-actions">
- {["pending","verification","expired"].includes(selected.status) && <button className="button button-small" disabled={figurineDraft !== null} onClick={() => chooseAction("confirm")}>Подтвердить оплату</button>}
- {["pending","verification","expired"].includes(selected.status) && !selected.latePaymentReported && <button className="button button-outline button-small" onClick={() => chooseAction(selected.status === "verification" ? "reject" : "cancel")}>{selected.status === "verification" ? "Отклонить оплату" : "Отменить заказ"}</button>}
- {(selected.status === "paid" || selected.status === "expired" || selected.latePaymentReported) && <button className="button button-outline button-small" onClick={() => chooseAction("refund")}>Подтвердить возврат</button>}
- {["paid","expired","cancelled","refunded"].includes(selected.status) && !selected.latePaymentReported && selected.name && <button className="button button-outline button-small" onClick={() => chooseAction("anonymize")}>Обезличить данные</button>}
- </div>
- {action && <form onSubmit={submitAction} style={{ marginTop: 25 }}><h2>{actionLabels[action]}</h2>{["confirm","refund"].includes(action) && <div className="field"><label htmlFor="bank-reference">Уникальный идентификатор операции банка</label><input id="bank-reference" readOnly={demo} value={demo ? "DEMO-BANK-" + selectedId : reference} onChange={e => setReference(e.target.value)} minLength={6} maxLength={100} required/><p>Используйте идентификатор фактической операции. Не вводите имя, телефон или реквизиты клиента.</p></div>}
- {["anonymize","resolveRequest"].includes(action) && <div className="field"><label htmlFor="action-reason">Решение и основания хранения / удаления</label><textarea id="action-reason" minLength={10} maxLength={500} required readOnly={demo} value={demo ? "Демонстрационное решение организатора" : reason} onChange={e => setReason(e.target.value)}/><p>Укажите основание, без персональных данных. Обезличивание необратимо; обязательные записи об оплате и согласиях сохраняются.</p></div>}
- <label className="check"><input type="checkbox" required checked={checked} onChange={e => setChecked(e.target.checked)}/><span>{action === "confirm" ? "Я проверил фактическое поступление и точную сумму в банковском приложении." : action === "refund" ? "Я выполнил возврат и проверил его фактическое проведение." : ["cancel","reject"].includes(action) ? "Я проверил отсутствие перевода. Заказ будет отменён, места освобождены." : "Цели обработки и законные основания хранения проверены; решение согласовано."}</span></label>
- <div className="order-actions"><button className="button button-small" disabled={busy || !checked}>{busy ? "Сохраняем…" : actionLabels[action]}</button><button type="button" className="button button-outline button-small" onClick={() => setAction("")}>Назад</button></div></form>}
- </div><div><h2>Журнал действий</h2>{selected.audits.length ? <ul className="audit-list">{selected.audits.map(a => <li key={a.id}>{stamp(a.createdAt)} · {actionLabels[a.action] || a.action}<br/>{a.actor}{a.detail && <div>{a.detail}</div>}</li>)}</ul> : <p>Пока нет административных действий.</p>}
- <h2 style={{ marginTop: 30 }}>Обращения о данных</h2>{selected.requests.length ? selected.requests.map(r => <div key={r.id} style={{ paddingBlock: 12 }}><p>{r.kind === "withdrawal" ? "Отзыв согласия" : "Удаление данных"} · {stamp(r.createdAt)} · {r.status === "open" ? "Открыто" : "Рассмотрено"}</p>{r.resolution && <p>{r.resolution}</p>}{r.status === "open" && <button className="text-cta" onClick={() => { chooseAction("resolveRequest"); setRequestId(r.id); }}>Записать решение</button>}</div>) : <p>Обращений нет.</p>}</div></div></section>}
+  {demo && <div className="notice">Демонстрационный кабинет · Все заказы и контакты вымышлены. Изменения действуют до обновления страницы.</div>}
+  <div className="admin-heading"><h1>Кабинет организатора</h1>{!demo && <button className="button button-outline" onClick={() => void run(async () => {
+   await adminFetch("/api/admin/login", "DELETE");
+   requestSequence.current++;
+   setLoggedIn(false); setOrders([]); setStats(null); setTicketUrl(""); setSelectedId(null);
+  })}>Выйти</button>}</div>
+  {error && <p className="error" role="alert">{error}</p>}
+  {notice && <p className="success" role="status">{notice}</p>}
+  <div className="admin-tabs" role="tablist" aria-label="Разделы кабинета">
+   {[["orders", "Заказы"], ["review", "Требуют внимания"], ["checkin", "Встречаем гостей"]].map(([key, label]) =>
+    <button key={key} role="tab" aria-selected={tab === key} onClick={() => { setTab(key); setBookingFilter(""); setPaymentFilter(""); }}>{label}</button>)}
+  </div>
+  {derived && <>
+   <div className="stats">{[
+    ["Всего мест", derived.capacity], ["Подтверждено гостей", derived.confirmed], ["Свободно мест", derived.available],
+    ["Мест в резерве", derived.reserved], ["Новых заявок", derived.newCount], ["Оплачено заказов", derived.paidCount],
+    ["Получено за вычетом возвратов", money(derived.received)], ["К возврату", money(derived.refundsDue)],
+    ["Сумма открытых неоплаченных заявок", money(derived.potential)], ["Пришли", derived.arrived]
+   ].map(([label, value]) => <div className="stat" key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>
+   <InventoryPanel stats={derived} busy={busy} onSave={saveSettings}/>
+  </>}
+  <div className="admin-toolbar booking-toolbar">
+   <div className="field"><label htmlFor="order-search">Найти заказ</label><input id="order-search" placeholder="Номер, имя, телефон или Telegram" value={search} onChange={e => setSearch(e.target.value)}/></div>
+   <div className="field"><label htmlFor="status-filter">Бронирование</label><select id="status-filter" value={bookingFilter} onChange={e => setBookingFilter(e.target.value)}>
+    <option value="">Все статусы</option>{Object.entries(bookingLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+   </select></div>
+   <div className="field"><label htmlFor="payment-filter">Оплата</label><select id="payment-filter" value={paymentFilter} onChange={e => setPaymentFilter(e.target.value)}>
+    <option value="">Все статусы</option>{Object.entries(paymentLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+   </select></div>
+  </div>
+  {!demo && <button className="text-cta" onClick={() => void load()}>Обновить</button>}
+  <table className="admin-table"><thead><tr><th>Заказ</th><th>Гость</th><th>Гости и сумма</th><th>Бронирование</th><th>Оплата</th></tr></thead>
+   <tbody>{visible.map(order => <tr key={order.id}>
+    <td><button className="order-row-button" onClick={() => { setPrompt(null); setTicketUrl(""); setSelectedId(order.id); }}>{order.number}</button><small>{stamp(order.createdAt)}</small></td>
+    <td>{order.name || "Данные удалены"}<small>{order.phone || "—"}</small></td>
+    <td>{order.quantity} чел.<small>{money(order.amountRub)}</small></td>
+    <td>{bookingLabels[order.bookingStatus]}{order.cancelReason && <small>{cancelLabels[order.cancelReason]}</small>}</td>
+    <td>{paymentLabels[order.paymentStatus]}</td>
+   </tr>)}</tbody>
+  </table>
+  {!visible.length && <p className="no-results">Заказы не найдены.</p>}
+  {selected && <section className="panel admin-detail" id="order-details" key={selected.id}>
+   <div className="admin-detail-head"><h2>Заказ {selected.number}</h2><button className="text-cta" onClick={() => { setSelectedId(null); setPrompt(null); setTicketUrl(""); }}>Закрыть заказ</button></div>
+   <div className="admin-detail-grid">
+    <div>
+     <dl className="detail-list">
+      <div><dt>Гость</dt><dd>{selected.name || "Данные удалены"}</dd></div>
+      <div><dt>Телефон</dt><dd>{selected.phone || "—"}</dd></div>
+      <div><dt>Telegram</dt><dd>{selected.telegramUsername ? demo ? "@" + selected.telegramUsername
+       : <a className="underlined" href={"https://t.me/" + selected.telegramUsername} target="_blank" rel="noreferrer">{"@" + selected.telegramUsername}</a> : "—"}</dd></div>
+      <div><dt>Гостей</dt><dd>{selected.quantity}</dd></div>
+      <div><dt>Фигурки</dt><dd>{figurineSummary(selected.figurines)}</dd></div>
+      <div><dt>Сумма</dt><dd>{money(selected.amountRub)}</dd></div>
+      <div><dt>Бронь</dt><dd>{bookingLabels[selected.bookingStatus]}</dd></div>
+      <div><dt>Оплата</dt><dd>{paymentLabels[selected.paymentStatus]}</dd></div>
+      {open && unpaid && <div><dt>Резерв до</dt><dd>{stamp(selected.expiresAt)}</dd></div>}
+      {open && paid && <div><dt>Резерв</dt><dd>До решения организатора</dd></div>}
+      {selected.cancelReason && <div><dt>Причина</dt><dd>{cancelLabels[selected.cancelReason] ?? "—"}</dd></div>}
+      <div><dt>Карточка в Telegram</dt><dd>{!selected.telegramDelivery ? "Нет карточки" : selected.telegramDelivery.sentAt ? "Обновлена"
+       : selected.telegramDelivery.attempts >= 8 ? "Не доставлена" : selected.telegramDelivery.attempts ? "Ожидает повтора" : "В очереди"}</dd></div>
+     </dl>
+     {open && unpaid && !prompt && <OrderEditor order={selected} busy={busy} onSave={perform}/>}
+     <div className="order-actions">
+      {selected.bookingStatus === "new" && unpaid && <button className="button button-outline button-small" disabled={busy} onClick={() => void perform({action:"startReview", expectedVersion:selected.version})}>Взять в работу</button>}
+      {(selected.bookingStatus === "new" || selected.bookingStatus === "in_progress") && unpaid && <button className="button button-outline button-small" disabled={busy} onClick={() => void perform({action:"awaitPayment", expectedVersion:selected.version})}>Ожидает оплаты</button>}
+      {open && <button className="button button-small" disabled={busy} onClick={() => choose("approve")}>Одобрить</button>}
+      {open && unpaid && <button className="button button-outline button-small" disabled={busy} onClick={() => choose("markPaid")}>Отметить оплату</button>}
+      {!cancelled && selected.arrived === 0 && <button className="button button-outline button-small" disabled={busy} onClick={() => choose("cancel")}>Отменить заказ</button>}
+      {cancelled && unpaid && ["expired", "legacy_review"].includes(selected.cancelReason ?? "") &&
+       <button className="button button-outline button-small" disabled={busy} onClick={() => void perform({action:"restore", expectedVersion:selected.version})}>Восстановить резерв</button>}
+      {cancelled && unpaid && <button className="button button-outline button-small" disabled={busy} onClick={() => choose("latePayment")}>Отметить запоздавший перевод</button>}
+      {selected.cancelReason === "legacy_review" && <button className="button button-outline button-small" disabled={busy} onClick={() => choose("closeLegacy")}>Закрыть без оплаты</button>}
+      {selected.paymentStatus === "refund_pending" && <button className="button button-outline button-small" disabled={busy} onClick={() => choose("refund")}>Подтвердить возврат</button>}
+      {hasTicket(selected) && !selected.anonymizedAt && <button className="button button-outline button-small" disabled={busy} onClick={() => void copyTicket(selected)}>Скопировать ссылку на билет</button>}
+      {selected.telegramDelivery && !selected.anonymizedAt && <button className="button button-outline button-small" disabled={busy} onClick={() => void perform({action:"retryTelegram", expectedVersion:selected.version})}>Повторить отправку в Telegram</button>}
+      {((cancelled && selected.paymentStatus !== "refund_pending" && selected.cancelReason !== "legacy_review") ||
+       (hasTicket(selected) && !demo)) && !selected.anonymizedAt && <button className="button button-outline button-small" disabled={busy} onClick={() => choose("anonymize")}>Обезличить данные</button>}
+     </div>
+     {ticketUrl && hasTicket(selected) && !selected.anonymizedAt && <div className="field"><label htmlFor="ticket-copy">Ссылка на билет</label><input id="ticket-copy" readOnly value={ticketUrl} onFocus={e => e.currentTarget.select()}/></div>}
+     {prompt && <form className="figurine-selection" onSubmit={submitPrompt} key={prompt.action + prompt.requestId}>
+      <h3>{actions[prompt.action]}</h3>
+      {prompt.action === "cancel" && paid && <p>Места и фигурки освободятся. Полученный перевод нужно вернуть вручную.</p>}
+      {["anonymize", "resolveRequest"].includes(prompt.action) && <div className="field"><label htmlFor="action-reason">Решение и основание</label><textarea id="action-reason" name="reason" minLength={10} maxLength={500} required/></div>}
+      <label className="check"><input type="checkbox" name="checked" required/><span>{promptText[prompt.action]}</span></label>
+      {prompt.expectedVersion !== selected.version && <p>Заказ изменился. Откройте действие заново.</p>}
+      <div className="order-actions">
+       <button className="button button-small" disabled={busy || prompt.expectedVersion !== selected.version}>Подтвердить действие</button>
+       <button className="button button-outline button-small" type="button" onClick={() => setPrompt(null)}>Назад</button>
+      </div>
+     </form>}
+     {hasTicket(selected) && <section className="attendance-control" aria-label="Посещение">
+      <button className="button button-outline button-small" aria-label="Отменить ошибочную отметку" disabled={busy || selected.arrived === 0}
+       onClick={() => void perform({ action:"attendance", delta:-1, expectedVersion:selected.version })}>−</button>
+      <span>{selected.arrived} из {selected.quantity} пришли</span>
+      <button className="button button-small" disabled={busy || selected.arrived >= selected.quantity}
+       onClick={() => void perform({ action:"attendance", delta:1, expectedVersion:selected.version })}>Отметить участника</button>
+     </section>}
+    </div>
+    <div>
+     <h3>История изменений</h3>
+     {selected.audits.length ? <ul className="audit-list">{selected.audits.map(audit =>
+      <li key={audit.id}>{stamp(audit.createdAt)} · {actions[audit.action] ?? audit.action} · {audit.actor}{audit.detail && <div>{audit.detail}</div>}</li>
+     )}</ul> : <p>Изменений пока нет.</p>}
+     {selected.requests.length > 0 && <section>
+      <h3>Обращения о данных</h3>
+      {selected.requests.map(request => <div key={request.id}>
+       <p>{request.kind === "withdrawal" ? "Отзыв согласия" : "Удаление данных"} · {request.status === "open" ? "Открыто" : "Закрыто"}</p>
+       {request.resolution && <p>{request.resolution}</p>}
+       {request.status === "open" && <button className="text-cta" onClick={() => choose("resolveRequest", request.id)}>Закрыть обращение</button>}
+      </div>)}
+     </section>}
+    </div>
+   </div>
+  </section>}
  </main>;
 }

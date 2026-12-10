@@ -12,3 +12,5 @@
 @media print{body{background:#fff;color:#111;font-size:12pt}.site-header,.demo-strip,.site-footer,.order-heading,.order-actions,.no-print,.data-requests,.skip-link{display:none!important}.wrap,.order-page{width:100%;max-width:none;padding:0;margin:0}.order-grid{display:block}.ticket{border:1px solid #333;background:#fff;color:#111;padding:25px;break-inside:avoid}.ticket *{color:#111!important}.ticket h2{font-size:30pt}.ticket .detail-list{border-color:#333}.status{border-color:#333}.ticket-bottom{display:flex}.order-grid>.panel:not(.ticket){display:none}}
 
 .figurine-selection{border:0;padding:0;margin:24px 0}.figurine-selection legend{font-size:1.1rem;margin-bottom:12px}.figurine-selection .field{margin-top:16px}
+
+@media(min-width:761px){.admin-toolbar.booking-toolbar{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr)}}

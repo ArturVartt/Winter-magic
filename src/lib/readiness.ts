@@ -9,7 +9,11 @@ export function launchProblems() {
  if (!process.env.APP_URL?.startsWith("https://")) problems.push("APP_URL must use HTTPS");
  if (!legal.approved || !legal.operator || !legal.contact || !legal.requisites || !legal.retentionPolicy || legal.version.startsWith("draft")) problems.push("approved legal configuration");
  if (!event.name || !event.startsAt || Number.isNaN(Date.parse(event.startsAt)) || !event.venue.name || !event.venue.address || !event.contacts.email) problems.push("event details");
- if (!event.payment.phone || !event.payment.bank || !event.payment.recipient) problems.push("SBP recipient");
+ const chatId = process.env.TELEGRAM_CHAT_ID ?? "";
+ if (process.env.TELEGRAM_ENABLED !== "true" || process.env.TELEGRAM_LEGAL_REVIEWED !== "true" ||
+  !process.env.TELEGRAM_BOT_TOKEN || !/^[1-9]\d*$/.test(chatId) ||
+  !process.env.TELEGRAM_ALLOWED_IDS?.split(",").some(id => id.trim() === chatId) ||
+  !/^[A-Za-z0-9_-]{32,256}$/.test(process.env.TELEGRAM_WEBHOOK_SECRET ?? "")) problems.push("private organizer Telegram bot");
  return problems;
 }
 export function assertLiveReady() { if (!isLive() || launchProblems().length) throw new Error("LIVE_DISABLED"); }

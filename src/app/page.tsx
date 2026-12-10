@@ -14,7 +14,7 @@ const faqs = [
 export default function Home() {
  const demo = !isLive() || launchProblems().length > 0;
  return <BookingProvider demo={demo}>
- {demo && <div className="demo-strip">Предпросмотр мероприятия <span>·</span> Бронирование и оплата в деморежиме</div>}<Header/>
+ {demo && <div className="demo-strip">Предпросмотр мероприятия <span>·</span> Заявки в деморежиме</div>}<Header/>
  <main id="main"><section className="hero wrap" aria-labelledby="hero-title">
  <div className="hero-copy"><h1 id="hero-title">Камерный вечер<br/><em>во Владикавказе</em></h1><p className={festive.theme}><GoldenSnitch/>В стиле Гарри Поттера</p><div className="hero-action"><BookButton/><span>1 499 ₽ <small>за человека</small></span></div></div>
  <figure className="hero-figure"><Image src={event.images.hero} alt="Интерьер кофейни CoffeeBar" fill loading="eager" fetchPriority="high" sizes="(max-width: 760px) 100vw, 58vw"/><FestiveDecor/></figure>

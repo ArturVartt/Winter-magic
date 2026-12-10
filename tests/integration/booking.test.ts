@@ -1,142 +1,152 @@
-import { beforeAll, afterAll, describe, it, expect, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { db } from "@/lib/db";
-import { createOrder, adminAction, availability, reportPayment, getOrder, requestDataAction } from "@/lib/orders";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
+import { event } from "@/config/event";
 import { legal } from "@/config/legal";
-import type { BookingInput } from "@/lib/validation";
-const events: string[] = [];
-function input(quantity = 1): BookingInput { return { name: "Тестовый гость", phone: "+79991234567", quantity, figurines: Array.from({length: quantity}, () => "ron"), consent: true, terms: true, documentVersion: legal.version, idempotencyKey: randomUUID() }; }
-async function newEvent(capacity = 20) { const id = "integration-" + randomUUID(); events.push(id); await db.event.create({ data: { id, title: "Test", capacity, priceRub: 1499 } }); return id; }
-beforeAll(() => {
- if (process.env.RUN_DB_TESTS !== "true" || !process.env.DATABASE_URL?.includes("/winter_test")) throw new Error("Use only the dedicated winter_test database with RUN_DB_TESTS=true.");
- process.env.TOKEN_SECRET = "test-secret-".repeat(8);
+import { initialStock } from "@/lib/booking-state";
+import { db } from "@/lib/db";
+import { adminAction, availability, createOrder, dashboard, getOrder, getTicketPath, requestDataAction, updateInventory } from "@/lib/orders";
+import { flushNotifications, handleTelegram } from "@/lib/telegram";
+import type { AdminAction, BookingInput } from "@/lib/validation";
+
+vi.mock("@/config/event", async importOriginal => {
+ const config = await importOriginal<typeof import("@/config/event")>();
+ return { ...config, event: { ...config.event, id: "integration-" + randomUUID() } };
 });
+
+const events: string[] = [];
+let contact = 0;
+const input = (figurines: BookingInput["figurines"]): BookingInput => ({
+ name: "Тестовый гость", phone: "+7999123" + String(++contact).padStart(4, "0"), telegramUsername: "@Guest_Name",
+ quantity: figurines.length, figurines, consent: true, terms: true, documentVersion: legal.version, idempotencyKey: randomUUID()
+});
+async function newEvent({ capacity = 20, id = "integration-" + randomUUID(), startsAt = null as Date | null } = {}) {
+ await db.event.create({ data: { id, title: "Test", capacity, priceRub: 1499, startsAt, venueAddress: "Тестовый адрес" } });
+ events.push(id);
+ return id;
+}
+const action = (id: string, value: AdminAction, eventId: string) => adminAction(id, value, "test-organizer", eventId);
+const hagrid = async (id: string) => (await availability(id)).figurines.find(figure => figure.id === "hagrid")?.available;
+
+beforeAll(() => {
+ const url = new URL(process.env.DATABASE_URL || "postgresql://localhost/wrong");
+ if (process.env.RUN_DB_TESTS !== "true" || url.pathname !== "/winter_test") throw new Error("Use only the dedicated winter_test database.");
+ process.env.TOKEN_SECRET = "test-secret-".repeat(8);
+ process.env.APP_MODE = "demo";
+});
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 afterAll(async () => {
- for (const eventId of events) {
-  const ids = (await db.order.findMany({ where: { eventId }, select: { id: true } })).map(o => o.id);
-  const where = { orderId: { in: ids } };
-  await Promise.all([db.notification.deleteMany({where}),db.audit.deleteMany({where}),db.consent.deleteMany({where}),db.payment.deleteMany({where}),db.refund.deleteMany({where}),db.dataRequest.deleteMany({where})]);
-  await db.order.deleteMany({ where: { eventId } }); await db.event.delete({ where: { id: eventId } });
+ if (events.length) {
+  const where = { order: { eventId: { in: events } } };
+  await Promise.all([
+   db.notification.deleteMany({ where }), db.audit.deleteMany({ where }), db.consent.deleteMany({ where }),
+   db.payment.deleteMany({ where }), db.refund.deleteMany({ where }), db.dataRequest.deleteMany({ where })
+  ]);
+  await db.order.deleteMany({ where: { eventId: { in: events } } });
+  await db.event.deleteMany({ where: { id: { in: events } } });
  }
  await db.$disconnect();
 });
-describe("PostgreSQL booking invariants", () => {
- it("never oversells under 30 simultaneous requests for 20 seats", async () => {
-  const id = await newEvent(); const results = await Promise.allSettled(Array.from({ length: 30 }, () => createOrder(input(),id)));
-  expect(results.filter(r => r.status === "fulfilled")).toHaveLength(20); expect((await availability(id)).available).toBe(0);
- });
- it("replays the same request without reserving twice; rejects changed input", async () => {
-  const id = await newEvent(); const data = input(2); const [a,b] = await Promise.all([createOrder(data,id),createOrder(data,id)]);
-  expect(a.order.id).toBe(b.order.id); expect(a.token).toBe(b.token); expect(a.order.amountRub).toBe(2998);
-  expect((await availability(id)).available).toBe(18); await expect(createOrder({ ...data, quantity:3, figurines: ["ron","ron","ron"] },id)).rejects.toThrow("отличается");
- });
- it("expires pending reservations but preserves verification", async () => {
-  const id = await newEvent(2); const a = await createOrder(input(),id); const b = await createOrder(input(),id);
-  await reportPayment(b.token); await db.order.updateMany({ where: { eventId: id }, data: { expiresAt: new Date(0) } });
-  expect((await availability(id)).available).toBe(1); expect((await getOrder(a.token)).status).toBe("expired"); expect((await getOrder(b.token)).status).toBe("verification");
- });
- it("reporting payment does not issue a ticket and repeat reporting is safe", async () => {
-  const id = await newEvent(); const a = await createOrder(input(),id);
-  const [x,y] = await Promise.all([reportPayment(a.token),reportPayment(a.token)]);
-  expect(x.status).toBe("verification"); expect(y.status).toBe("verification"); expect(await db.payment.count({ where: { orderId:a.order.id } })).toBe(0);
- });
- it("deduplicates bank transfers even across different events", async () => {
-  const a = await createOrder(input(),await newEvent()); const b = await createOrder(input(),await newEvent()); const ref = "BANK-" + randomUUID();
-  const results = await Promise.allSettled([adminAction(a.order.id,{ action:"confirm",reference:ref,checked:true },"test-a"),adminAction(b.order.id,{ action:"confirm",reference:ref,checked:true },"test-b")]);
-  expect(results.filter(r => r.status === "fulfilled")).toHaveLength(1);
- });
- it("confirms payment idempotently and bounds individual attendance", async () => {
-  const id = await newEvent(); const a = await createOrder(input(2),id); const action = { action:"confirm" as const,reference:"BANK-" + randomUUID(),checked:true as const };
-  await expect(adminAction(a.order.id,{ action:"attendance",delta:1,expected:0 },"test")).rejects.toThrow("оплаченные");
-  await Promise.all([adminAction(a.order.id,action,"test"),adminAction(a.order.id,action,"test")]);
-  expect(await db.payment.count({ where: { orderId:a.order.id } })).toBe(1);
-  const race = await Promise.allSettled([adminAction(a.order.id,{ action:"attendance",delta:1,expected:0 },"a"),adminAction(a.order.id,{ action:"attendance",delta:1,expected:0 },"b")]);
-  expect(race.filter(r=>r.status==="fulfilled")).toHaveLength(1);
-  await adminAction(a.order.id,{ action:"attendance",delta:1,expected:1 },"test");
-  await expect(adminAction(a.order.id,{ action:"attendance",delta:1,expected:2 },"test")).rejects.toThrow("пределы");
-  await adminAction(a.order.id,{ action:"attendance",delta:-1,expected:2 },"test");
-  expect(await db.audit.count({ where: { orderId:a.order.id,action:"attendance" } })).toBe(3);
- });
- it("late payments cannot consume seats sold to another guest", async () => {
-  const id = await newEvent(1); const a = await createOrder(input(),id); await db.order.update({ where: { id:a.order.id }, data:{ expiresAt:new Date(0) } });
-  const b = await createOrder(input(),id); await reportPayment(a.token);
-  expect((await getOrder(a.token)).latePaymentReported).toBe(true);
-  await expect(adminAction(a.order.id,{ action:"confirm",reference:"LATE-" + randomUUID(),checked:true },"test")).rejects.toThrow("нет мест");
-  const refund = await adminAction(a.order.id,{ action:"refund",reference:"REFUND-" + randomUUID(),checked:true },"test");
-  expect(refund.status).toBe("refunded"); expect((await getOrder(b.token)).status).toBe("pending");
- });
- it("keeps consent evidence and idempotent data requests, anonymizes closed orders", async () => {
-  const id = await newEvent(); const a = await createOrder(input(),id);
-  expect(await db.consent.count({ where: { orderId:a.order.id } })).toBe(2);
-  const [x,y] = await Promise.all([requestDataAction(a.token,"deletion"),requestDataAction(a.token,"deletion")]); expect(x.id).toBe(y.id);
-  await adminAction(a.order.id,{ action:"cancel",checked:true },"test");
-  const result = await adminAction(a.order.id,{ action:"anonymize",reason:"Цели обработки завершены, оснований хранения нет.",checked:true },"test");
-  expect(result.name).toBeNull(); expect(result.phone).toBeNull(); expect(await db.consent.count({ where: { orderId:a.order.id } })).toBe(2);
- });
- it("does not cancel paid orders; refunds release capacity only after confirmation", async () => {
-  const id = await newEvent(1); const a = await createOrder(input(),id);
-  await adminAction(a.order.id,{action:"confirm",reference:"PAY-"+randomUUID(),checked:true},"test");
-  await expect(adminAction(a.order.id,{action:"cancel",checked:true},"test")).rejects.toThrow("возврат");
-  expect((await availability(id)).available).toBe(0);
-  const action = {action:"refund" as const,reference:"REF-"+randomUUID(),checked:true as const};
-  await Promise.all([adminAction(a.order.id,action,"test"),adminAction(a.order.id,action,"test")]);
-  expect((await availability(id)).available).toBe(1); expect(await db.refund.count({where:{orderId:a.order.id}})).toBe(1);
- });
- it("uses the stored event for tickets and closes bookings after the start", async () => {
-  const id = await newEvent(); const a = await createOrder(input(),id);
-  await db.event.update({where:{id},data:{title:"Сохранённое мероприятие",venueAddress:"Тестовый адрес",startsAt:new Date(0)}});
-  expect((await getOrder(a.token)).event.title).toBe("Сохранённое мероприятие");
-  await expect(createOrder(input(),id)).rejects.toThrow("закрыто");
- });
- it("outgoing Telegram notifications exclude personal data and public tokens", async () => {
-  await db.notification.updateMany({where:{order:{eventId:{in:events}}},data:{sentAt:new Date()}});
-  const a = await createOrder(input(),await newEvent());
-  const calls: string[] = []; vi.stubGlobal("fetch",async (_url:unknown,init:RequestInit)=>{calls.push(String(init.body));return new Response(JSON.stringify({ok:true}),{status:200});});
-  vi.stubEnv("APP_MODE","live");vi.stubEnv("TELEGRAM_ENABLED","true");vi.stubEnv("TELEGRAM_LEGAL_REVIEWED","true");vi.stubEnv("TELEGRAM_BOT_TOKEN","FAKE_TEST_TOKEN");vi.stubEnv("TELEGRAM_CHAT_ID","-100");vi.stubEnv("APP_URL","https://example.test");
-  try { const {flushNotifications}=await import("@/lib/telegram"); expect((await flushNotifications()).sent).toBe(1); expect(calls).toHaveLength(1); expect(calls[0]).toContain(a.order.number); for(const secret of [a.token,a.order.name!,a.order.phone!]) expect(calls[0]).not.toContain(secret); }
-  finally { vi.unstubAllGlobals();vi.unstubAllEnvs(); }
- });
- it("validates document version and rejects unknown tokens", async () => {
-  const id = await newEvent(); await expect(createOrder({ ...input(),documentVersion:"outdated" },id)).rejects.toThrow("обновились");
-  await expect(getOrder("0".repeat(64))).rejects.toThrow("не найден");
- });
+
+it("allocates the last seat and figure once and replays the original request without issuing a second order", async () => {
+ const id = await newEvent({capacity: 1});
+ await updateInventory({ capacity: 1, figurineStock: {...initialStock, hagrid: 1} }, id);
+ const requests = [input(["hagrid"]), input(["hagrid"])];
+ const results = await Promise.allSettled(requests.map(request => createOrder(request, id)));
+ const index = results.findIndex(result => result.status === "fulfilled");
+ expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+ const first = results[index];
+ if (first.status !== "fulfilled") throw new Error("Expected one booking");
+ const replay = await createOrder(requests[index], id);
+ expect(replay.token).toBe(first.value.token);
+ expect(replay.order.id).toBe(first.value.order.id);
+ await expect(createOrder({...requests[index], idempotencyKey:randomUUID()}, id)).rejects.toThrow("уже существует");
+ expect((await availability(id)).available).toBe(0);
+ expect(await hagrid(id)).toBe(0);
 });
 
-describe("figurine inventory transactions", () => {
- it("does not reserve figurines until confirmation; duplicate confirmation and refund are idempotent", async () => {
-  const id = await newEvent(); const a = await createOrder({...input(2),figurines:["hagrid","hagrid"]},id);
-  const remaining = async () => (await availability(id)).figurines.find(f=>f.id==="hagrid")!.available;
-  expect(await remaining()).toBe(2); await reportPayment(a.token); expect(await remaining()).toBe(2);
-  const action = {action:"confirm" as const, reference:"FIG-"+randomUUID(),checked:true as const};
-  await Promise.all([adminAction(a.order.id,action,"test"),adminAction(a.order.id,action,"test")]);
-  expect(await remaining()).toBe(0);
-  await expect(createOrder({...input(),figurines:["hagrid"]},id)).rejects.toThrow("Недостаточно фигурок");
-  const refund = {action:"refund" as const,reference:"REF-"+randomUUID(),checked:true as const};
-  await Promise.all([adminAction(a.order.id,refund,"test"),adminAction(a.order.id,refund,"test")]);
-  expect(await remaining()).toBe(2);
+it("extends on advancing, keeps a paid reserve, and releases expired reservations within the event cutoff", async () => {
+ const startsAt = new Date(Date.now() + 2 * 3600000);
+ const id = await newEvent({ startsAt });
+ const { order, token } = await createOrder(input(["hagrid"]), id);
+ expect(order.expiresAt).toEqual(startsAt);
+ const review = await action(order.id, {action:"startReview", expectedVersion:0}, id);
+ const waiting = await action(order.id, {action:"awaitPayment", expectedVersion:review.version}, id);
+ expect(waiting.expiresAt).toEqual(startsAt);
+ await db.order.update({where:{id:order.id},data:{expiresAt:new Date(0)}});
+ const expired = await getOrder(token);
+ expect(expired).toMatchObject({bookingStatus:"cancelled", cancelReason:"expired"});
+ expect(await hagrid(id)).toBe(2);
+ const restored = await action(order.id, {action:"restore", expectedVersion:expired.version}, id);
+ const paid = await action(order.id, {action:"markPaid", checked:true, expectedVersion:restored.version}, id);
+ await db.order.update({where:{id:order.id},data:{expiresAt:new Date(0)}});
+ expect(await hagrid(id)).toBe(1);
+ await expect(action(order.id, {action:"edit", expectedVersion:paid.version, quantity:1, figurines:["ron"]}, id)).rejects.toThrow("недоступно");
+ const cancelled = await action(order.id, {action:"cancel", checked:true, expectedVersion:paid.version}, id);
+ expect(cancelled.paymentStatus).toBe("refund_pending");
+ expect(await hagrid(id)).toBe(2);
+ const refunded = await action(order.id, {action:"refund", checked:true, expectedVersion:cancelled.version}, id);
+ expect(refunded.paymentStatus).toBe("refunded");
+ expect((await dashboard(id)).stats.received).toBe(0);
+});
+
+it("edits unpaid composition atomically and records a late transfer without selling an unavailable place", async () => {
+ const id = await newEvent({capacity:2});
+ const first = await createOrder(input(["hagrid"]), id);
+ const edited = await action(first.order.id, {action:"edit", expectedVersion:0, quantity:2, figurines:["hagrid","hagrid"]}, id);
+ expect(edited.amountRub).toBe(2998);
+ expect(edited.expiresAt).toEqual(first.order.expiresAt);
+ await expect(updateInventory({capacity:1,figurineStock:initialStock}, id)).rejects.toThrow("Вместимость");
+ await db.order.update({where:{id:first.order.id},data:{expiresAt:new Date(0)}});
+ const expired = await getOrder(first.token);
+ const second = await createOrder(input(["hagrid","hagrid"]), id);
+ await expect(action(expired.id, {action:"restore",expectedVersion:expired.version}, id)).rejects.toThrow("Недостаточно");
+ const late = await action(expired.id, {action:"latePayment", checked:true, expectedVersion:expired.version}, id);
+ expect(late).toMatchObject({bookingStatus:"cancelled",paymentStatus:"refund_pending"});
+ expect((await dashboard(id)).stats.refundsDue).toBe(2998);
+ expect((await getOrder(second.token)).bookingStatus).toBe("new");
+});
+
+it("sends one private Telegram card, approves once, refreshes the same card and invalidates a cancelled ticket", async () => {
+ const id = await newEvent({ id: event.id });
+ const { order, token } = await createOrder(input(["hagrid"]), id);
+ // Leave the unrelated fixture cards outside this test's queue.
+ await db.notification.updateMany({where:{order:{eventId:{in:events.filter(value => value !== id)}}},data:{sentAt:new Date()}});
+ for (const [key,value] of Object.entries({
+  APP_MODE:"live", TELEGRAM_ENABLED:"true", TELEGRAM_LEGAL_REVIEWED:"true", TELEGRAM_BOT_TOKEN:"FAKE_TEST_TOKEN",
+  TELEGRAM_CHAT_ID:"123", TELEGRAM_ALLOWED_IDS:"123", APP_URL:"https://example.test"
+ })) vi.stubEnv(key,value);
+ const calls: {method:string; body: Record<string, unknown>}[] = [];
+ let fail = true;
+ vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+  calls.push({method:url.split("/").at(-1)!,body:JSON.parse(String(init.body))});
+  if (fail) return Response.json({ok:false, description:"Temporary failure"}, {status:500});
+  return Response.json({ok:true,result:{message_id:7}});
  });
- it("serializes competing confirmations and rolls back an unavailable selection", async () => {
-  const id = await newEvent();
-  const a = await createOrder({...input(2),figurines:["hagrid","hagrid"]},id);
-  const b = await createOrder({...input(),figurines:["hagrid"]},id);
-  const results = await Promise.allSettled([a,b].map(o=>adminAction(o.order.id,{action:"confirm",reference:"RACE-"+randomUUID(),checked:true},"test")));
-  expect(results.filter(r=>r.status==="fulfilled")).toHaveLength(1);
-  const loser = results[0].status==="rejected" ? a : b;
-  expect(await db.payment.count({where:{orderId:loser.order.id}})).toBe(0);
-  expect((await getOrder(loser.token)).status).toBe("pending");
-  await adminAction(loser.order.id,{action:"figurines",figurines:Array.from({length:loser.order.quantity},()=>"harry")},"test");
-  await adminAction(loser.order.id,{action:"confirm",reference:"FIX-"+randomUUID(),checked:true},"test");
-  expect((await availability(id)).figurines.find(f=>f.id==="harry")!.available).toBe(7-loser.order.quantity);
- });
- it("checks duplicate choices, fingerprint and rollback on duplicate bank reference", async () => {
-  const id = await newEvent();
-  await expect(createOrder({...input(3),figurines:["hagrid","hagrid","hagrid"]},id)).rejects.toThrow("Недостаточно");
-  const data = {...input(),figurines:["harry" as const]}; const a = await createOrder(data,id);
-  await expect(createOrder({...data,figurines:["ron"]},id)).rejects.toThrow("отличается");
-  const b = await createOrder({...input(),figurines:["ron"]},id);
-  const action = {action:"confirm" as const,reference:"DUP-"+randomUUID(),checked:true as const};
-  await adminAction(a.order.id,action,"test");
-  await expect(adminAction(b.order.id,action,"test")).rejects.toThrow("идентификатор");
-  expect((await availability(id)).figurines.find(f=>f.id==="ron")!.available).toBe(8);
- });
+ expect((await flushNotifications()).sent).toBe(0);
+ expect((await getOrder(token)).bookingStatus).toBe("new");
+ fail = false;
+ await action(order.id, {action:"retryTelegram", expectedVersion:0}, id);
+ // Simulate the in-flight lease's backoff elapsing.
+ await db.notification.updateMany({where:{orderId:order.id},data:{leaseUntil:new Date(0)}});
+ expect((await flushNotifications()).sent).toBe(1);
+ const sent = calls.filter(call => call.method === "sendMessage").at(-1)!;
+ expect(sent.body).toMatchObject({ chat_id: "123", protect_content: true });
+ expect(JSON.stringify(sent.body)).toContain("https://t.me/guest_name");
+ expect(JSON.stringify(sent.body)).toContain(order.phone);
+ expect(JSON.stringify(sent.body)).not.toContain(token);
+ await expect(getTicketPath(order.id)).rejects.toThrow("не найден");
+ const click = {
+  update_id:1, callback_query:{id:"click", from:{id:123}, data:`b:approve:${order.number}:0`, message:{chat:{id:123,type:"private"},message_id:7}}
+ };
+ await Promise.all([handleTelegram(click),handleTelegram(click)]);
+ expect(await db.payment.count({where:{orderId:order.id}})).toBe(1);
+ expect(await getTicketPath(order.id)).toBe("/order/"+token);
+ expect((await flushNotifications()).sent).toBe(1);
+ expect(calls.at(-1)).toMatchObject({method:"editMessageText",body:{message_id:7}});
+ const confirmed = await getOrder(token);
+ expect(confirmed).toMatchObject({bookingStatus:"confirmed",paymentStatus:"paid",version:1});
+ await action(order.id, {action:"cancel",checked:true,expectedVersion:confirmed.version}, id);
+ await expect(getTicketPath(order.id)).rejects.toThrow("не найден");
+ await Promise.all([requestDataAction(token,"deletion"),requestDataAction(token,"deletion")]);
+ expect(await db.dataRequest.count({where:{orderId:order.id}})).toBe(1);
 });

@@ -3,11 +3,10 @@ export const filmTitle = "«Гарри Поттер»";
 export const event = {
  id: "winter-creative-evening", name: null as string | null, city: "Владикавказ",
  startsAt: "2026-12-19T19:00:00+03:00" as string | null, timeZone: "Europe/Moscow", duration: "1,5–2 часа",
- capacity: 20, priceRub: 1499, reservationMinutes: 30,
+ capacity: 20, priceRub: 1499,
  venue: { name: null as string | null, address: "Республика Северная Осетия — Алания, Владикавказ, улица Маркова, 25, 362027", mapUrl: null as string | null },
  host: { name: null as string | null, biography: null as string | null, photo: null as string | null },
  contacts: { email: null as string | null, phone: null as string | null, socialUrl: null as string | null },
- payment: { phone: null as string | null, bank: null as string | null, recipient: null as string | null, officialUrl: null as string | null },
  images: { hero: "/images/coffeeBar.png", process: "/images/evening.webp", figurines: "/images/figurines.webp", temporary: true },
  screening: { rightsConfirmed: false, title: null as string | null, minutes: null as number | null },
  program: [

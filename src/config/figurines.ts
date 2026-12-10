@@ -12,10 +12,6 @@ export function figurineSummary(ids: readonly string[] = []) {
  return figurines.map(f => ({ ...f, count: ids.filter(id => id === f.id).length }))
   .filter(f => f.count).map(f => f.name + " × " + f.count).join(", ") || "Не выбраны";
 }
-export function figurineAvailability(orders: { status: string; figurines?: string[] }[]) {
- const used = orders.filter(o => o.status === "paid").flatMap(o => o.figurines || []);
- return figurines.map(f => ({ ...f, available: Math.max(0, f.stock - used.filter(id => id === f.id).length) }));
-}
 export function shortage(ids: readonly string[], stock: { id: string; name: string; available: number }[]) {
  return stock.find(f => ids.filter(id => id === f.id).length > f.available);
 }
