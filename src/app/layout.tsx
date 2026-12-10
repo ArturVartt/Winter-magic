@@ -6,6 +6,7 @@ import "@fontsource/cormorant-garamond/cyrillic-400-italic.css";
 import "@fontsource/cormorant-garamond/latin-400-italic.css";
 import "./globals.css";
 import { eventTitle, filmTitle } from "@/config/event";
+export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
  metadataBase: new URL(process.env.APP_URL || "http://localhost:3000"),
  title: { default: eventTitle + " во Владикавказе", template: "%s · Камерный вечер" },
@@ -13,4 +14,4 @@ export const metadata: Metadata = {
  openGraph: { title: "Камерный вечер во Владикавказе", description: `19 декабря в 19:00 расписываем фигурки и смотрим фильм ${filmTitle} во Владикавказе.`, locale: "ru_RU", type: "website", images: [{ url: "/images/coffeeBar.png", width: 1536, height: 1024, alt: "Интерьер кофейни CoffeeBar" }] },
  robots: { index: process.env.APP_MODE === "live", follow: process.env.APP_MODE === "live" }
 };
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) { return <html lang="ru" data-scroll-behavior="smooth"><body><a className="skip-link" href="#main">К содержанию</a>{children}</body></html>; }
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) { return <html lang="ru" data-scroll-behavior="smooth"><body>{process.env.PRIVATE_TEST_MODE === "true" && <div className="demo-strip">Закрытое тестирование · заявки сохраняются в базе · деньги переводить не нужно</div>}<a className="skip-link" href="#main">К содержанию</a>{children}</body></html>; }

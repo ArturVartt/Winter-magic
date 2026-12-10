@@ -27,8 +27,8 @@ services:
     cpus: 0.75
     env_file: .env
     environment:
-      APP_MODE: demo
-      TELEGRAM_ENABLED: "false"
+      APP_MODE: ${APP_MODE:-demo}
+      TELEGRAM_ENABLED: "${TELEGRAM_ENABLED:-false}"
       DATABASE_URL: postgresql://winter:${POSTGRES_PASSWORD}@db:5432/winter?schema=public
       NODE_OPTIONS: --max-old-space-size=192
       TRUST_PROXY: "true"
@@ -47,8 +47,8 @@ services:
     cpus: 0.25
     env_file: .env
     environment:
-      APP_MODE: demo
-      TELEGRAM_ENABLED: "false"
+      APP_MODE: ${APP_MODE:-demo}
+      TELEGRAM_ENABLED: "${TELEGRAM_ENABLED:-false}"
       DATABASE_URL: postgresql://winter:${POSTGRES_PASSWORD}@db:5432/winter?schema=public
       NODE_OPTIONS: --max-old-space-size=96
     depends_on:
@@ -60,8 +60,8 @@ services:
     cpus: 0.75
     env_file: .env
     environment:
-      APP_MODE: demo
-      TELEGRAM_ENABLED: "false"
+      APP_MODE: ${APP_MODE:-demo}
+      TELEGRAM_ENABLED: "${TELEGRAM_ENABLED:-false}"
       DATABASE_URL: postgresql://winter:${POSTGRES_PASSWORD}@db:5432/winter?schema=public
       NODE_OPTIONS: --max-old-space-size=256
   test-db:

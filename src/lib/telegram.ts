@@ -7,6 +7,7 @@ import { db } from "./db";
 import { AppError } from "./errors";
 import { money, stamp } from "./format";
 import { adminAction, bookingCardKind } from "./orders";
+import { isPrivateTest } from "./readiness";
 
 type Button = { text: string; url: string } | { text: string; callback_data: string };
 const chat = z.object({ id: z.number().int().safe(), type: z.string() });
@@ -21,7 +22,7 @@ export const telegramUpdateSchema = z.object({
 });
 
 export function telegramEnabled() {
- return process.env.APP_MODE === "live" && process.env.TELEGRAM_ENABLED === "true" && process.env.TELEGRAM_LEGAL_REVIEWED === "true";
+ return process.env.APP_MODE === "live" && process.env.TELEGRAM_ENABLED === "true" && (process.env.TELEGRAM_LEGAL_REVIEWED === "true" || isPrivateTest());
 }
 
 class TelegramError extends Error {
@@ -69,6 +70,7 @@ function card(order: Order, askCancel = false) {
  buttons.push([{ text: "Открыть в кабинете", url: adminUrl.href }]);
  return {
   text: [
+   isPrivateTest() && "ЗАКРЫТОЕ ТЕСТИРОВАНИЕ · тестовая заявка",
    `Заявка ${order.number} · ${stamp(order.createdAt)}`,
    "Имя: " + line(order.name), "Телефон: " + line(order.phone),
    "Telegram: " + (order.telegramUsername ? "@" + order.telegramUsername : "—"),

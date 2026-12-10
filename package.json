@@ -16,7 +16,8 @@
     "admin:create": "tsx scripts/create-admin.ts",
     "maintenance": "tsx scripts/maintenance.ts",
     "check:launch": "tsx scripts/check-launch.ts",
-    "bot:webhook": "tsx scripts/telegram-webhook.ts"
+    "bot:webhook": "tsx scripts/telegram-webhook.ts",
+    "bot:demo": "tsx scripts/telegram-demo.ts"
   },
   "dependencies": {
     "@prisma/client": "7.10.1",

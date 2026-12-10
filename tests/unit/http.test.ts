@@ -1,8 +1,21 @@
 import { describe,it,expect,vi,afterEach } from "vitest";
 import { sameOrigin,readJson } from "@/lib/security";
 import { handleTelegram } from "@/lib/telegram";
+import { proxy } from "@/proxy";
+import { NextRequest } from "next/server";
 afterEach(()=>vi.unstubAllEnvs());
 describe("request boundaries",()=>{
+ it("protects private testing pages and APIs, failing closed without a password",()=>{
+  vi.stubEnv("PRIVATE_TEST_MODE","true");vi.stubEnv("PRIVATE_TEST_USER","tester");vi.stubEnv("PRIVATE_TEST_PASSWORD","a-long-private-test-password");
+  for(const path of ["/", "/admin", "/api/booking", "/api/admin/orders", "/api/telegram"]) {
+   expect(proxy(new NextRequest("https://event.example"+path)).status).toBe(401);
+  }
+  const headers={authorization:"Basic "+Buffer.from("tester:a-long-private-test-password").toString("base64")};
+  expect(proxy(new NextRequest("https://event.example/admin",{headers})).status).toBe(200);
+  expect(proxy(new NextRequest("https://event.example/api/telegram",{method:"POST"})).status).toBe(200);
+  vi.stubEnv("PRIVATE_TEST_PASSWORD","");
+  expect(proxy(new NextRequest("https://event.example/admin",{headers})).status).toBe(401);
+ });
  it("rejects cross-origin and missing-origin mutations",()=>{
   vi.stubEnv("APP_URL","https://event.example");
   expect(()=>sameOrigin(new Request("https://event.example/api/booking",{method:"POST"}))).toThrow();
