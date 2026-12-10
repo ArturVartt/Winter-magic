@@ -31,20 +31,19 @@ jobs:
       - name: Deploy demo to VPS
         env:
           DEPLOY_KEY: ${{ secrets.WINTERMAGIC_DEPLOY_KEY }}
-          KNOWN_HOSTS: ${{ secrets.WINTERMAGIC_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
-          test -n "$DEPLOY_KEY" && test -n "$KNOWN_HOSTS"
+          test -n "$DEPLOY_KEY"
           umask 077
           ssh_dir=$(mktemp -d)
           trap 'rm -rf -- "$ssh_dir"' EXIT
           printf '%s\n' "$DEPLOY_KEY" > "$ssh_dir/key"
-          printf '%s\n' "$KNOWN_HOSTS" > "$ssh_dir/known_hosts"
-          unset DEPLOY_KEY KNOWN_HOSTS
+          printf '%s\n' '13.143.181.7 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJqEP+o3SOPYoINWOckuVADx/LsauydAoKNYnui8xDUc' > "$ssh_dir/known_hosts"
+          unset DEPLOY_KEY
           export SSH_OPTIONS_FILE="$ssh_dir/config"
           cat > "$SSH_OPTIONS_FILE" <<EOF
           Host wintermagic-demo
-            HostName 64.188.98.42
+            HostName 13.143.181.7
             User root
             IdentityFile $ssh_dir/key
             UserKnownHostsFile $ssh_dir/known_hosts
