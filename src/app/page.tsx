@@ -17,7 +17,13 @@ export default function Home() {
  {demo && <div className="demo-strip">Предпросмотр мероприятия <span>·</span> Заявки в деморежиме</div>}<Header/>
  <main id="main"><section className="hero wrap" aria-labelledby="hero-title">
  <div className="hero-copy"><h1 id="hero-title">Камерный вечер<br/><em>во Владикавказе</em></h1><p className={festive.theme}><GoldenSnitch/>В стиле Гарри Поттера</p><div className="hero-action"><BookButton/><span>1 499 ₽ <small>за человека</small></span></div></div>
- <figure className="hero-figure"><Image src={event.images.hero} alt="Интерьер кофейни CoffeeBar" fill loading="eager" fetchPriority="high" sizes="(max-width: 760px) 100vw, 58vw"/><FestiveDecor/></figure>
+ <figure className="hero-figure">
+  <picture>
+   <source srcSet={event.images.heroSrcSet} sizes="(max-width: 760px) calc(100vw - 40px), (max-width: 1440px) 58vw, 830px" type="image/webp"/>
+   <Image src={event.images.hero} alt="Интерьер кофейни CoffeeBar" fill unoptimized loading="eager" fetchPriority="high"/>
+  </picture>
+  <FestiveDecor/>
+ </figure>
  <div className="hero-facts"><div><span>Где</span><strong>{event.venue.address}</strong></div><div><span>Когда</span><strong>{dateLabel}</strong></div><div><span>Время начала</span><strong>{timeLabel}</strong></div><div><span>Камерный формат</span><strong>До 20 гостей</strong></div></div></section>
  <section className="program-section" id="program"><div className="section wrap program-grid"><div className="program-heading"><p className="eyebrow">Программа вечера</p><h2>Пара часов.</h2><p className={festive.programIntro}>Новогодний вечер в стиле Гарри Поттера: расписываем фигурки, смотрим фильм {filmTitle}, общаемся и создаём немного волшебства своими руками в уютной тематической кофейне.</p></div><div className="program-list">{event.program.map(step => <article key={step.title}><div><h3>{step.title}</h3>{step.minutes && <span>{step.minutes} мин</span>}</div><p>{step.description}</p></article>)}{event.screening.rightsConfirmed && event.screening.title && <article><h3>{event.screening.title}</h3>{event.screening.minutes && <p>{event.screening.minutes} мин</p>}</article>}</div></div></section>
  <section className={"section wrap " + festive.gallery}><div className="gallery-copy"><p className="eyebrow">Сделано вами</p><h2>Заберите<br/><em>фигурку домой</em></h2><p>На вечере вы распишете фигурку по своему вкусу и заберёте её домой. Все материалы предоставим, а ведущая поможет с росписью.</p><div className="material-note"><span>Фигурка · Краски · Кисти</span><p>Всё необходимое включено в билет.</p></div></div><div className={festive.cards}>{[

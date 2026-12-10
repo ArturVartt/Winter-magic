@@ -7,7 +7,11 @@ export const event = {
  venue: { name: null as string | null, address: "Республика Северная Осетия — Алания, Владикавказ, улица Маркова, 25, 362027", mapUrl: null as string | null },
  host: { name: null as string | null, biography: null as string | null, photo: null as string | null },
  contacts: { email: null as string | null, phone: null as string | null, socialUrl: null as string | null },
- images: { hero: "/images/coffeeBar.png", process: "/images/evening.webp", figurines: "/images/figurines.webp", temporary: true },
+ images: {
+  hero: "/images/coffeeBar-1122.webp",
+  heroSrcSet: "/images/coffeeBar-640.webp 640w, /images/coffeeBar-1024.webp 1024w, /images/coffeeBar-1122.webp 1122w",
+  process: "/images/evening.webp", figurines: "/images/figurines.webp", temporary: true
+ },
  screening: { rightsConfirmed: false, title: null as string | null, minutes: null as number | null },
  program: [
  { title: "Знакомимся и выбираем фигурку", description: "Собираемся в кофейне, знакомимся друг с другом и выбираем фигурку, которую будем расписывать.", minutes: null as number | null },
