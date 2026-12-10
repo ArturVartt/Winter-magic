@@ -17,6 +17,9 @@ export function BookingProvider({ children, demo }: { children: ReactNode; demo:
  const [stock, setStock] = useState<Inventory["figurines"]>(() => calculateInventory([], event.capacity, initialStock).figurines);
  const [priceRub, setPriceRub] = useState(event.priceRub);
  const [stockReady, setStockReady] = useState(demo);
+ const [stockLoading, setStockLoading] = useState(false);
+ const [stockUnavailable, setStockUnavailable] = useState(false);
+ const stockRequest = useRef(false);
  const selected = Array.from({ length: quantity }, (_, i) => choices[i] || "");
  const [name, setName] = useState(""); const [phone, setPhone] = useState("");
  const phoneInput = useRef<HTMLInputElement>(null);
@@ -33,14 +36,23 @@ export function BookingProvider({ children, demo }: { children: ReactNode; demo:
  const submitting = useRef(false);
  const [available, setAvailable] = useState<number | null>(null); const key = useRef<string | null>(null); const router = useRouter();
  async function refreshStock() {
-  if (demo) return;
-  setStockReady(false);
+  if (demo || stockRequest.current) return;
+  stockRequest.current = true;
+  setStockLoading(true);
+  setStockUnavailable(false);
   try {
-   const response = await fetch("/api/availability", { cache: "no-store" });
+   const response = await fetch("/api/availability", { cache: "no-store", signal: AbortSignal.timeout(6000) });
    const data = await response.json();
    if (!response.ok || !Array.isArray(data.figurines)) throw new Error(data.error || "Не удалось загрузить остатки фигурок.");
    setAvailable(data.available); setStock(data.figurines); setPriceRub(data.priceRub); setStockReady(true);
-  } catch (e) { setError(e instanceof Error ? e.message : "Не удалось загрузить остатки фигурок."); }
+  } catch {
+   setStockReady(false);
+   setAvailable(null);
+   setStockUnavailable(true);
+  } finally {
+   stockRequest.current = false;
+   setStockLoading(false);
+  }
  }
  function open() { setError(""); setReviewing(false); void refreshStock(); dialog.current?.showModal(); document.body.style.overflow = "hidden"; }
  function close() { dialog.current?.close(); document.body.style.overflow = ""; }
@@ -66,12 +78,12 @@ export function BookingProvider({ children, demo }: { children: ReactNode; demo:
  }
  async function submit(e: FormEvent) {
   e.preventDefault();
-  if (submitting.current || !stockReady) return;
+  if (submitting.current) return;
   const contactPhone = normalizePhone(phone);
   if (!demo && !contactPhone) { setError(phoneError); document.getElementById("guest-phone")?.focus(); return; }
   if (quantity > (available ?? event.capacity)) { setError("Недостаточно мест. Уменьшите число гостей."); return; }
   if (selected.some(id => !id)) { setError("Выберите фигурку для каждого гостя."); return; }
-  const missing = shortage(selected, stock); if (missing) { setError("Недостаточно фигурок «" + missing.name + "»."); return; }
+  const missing = stockReady && shortage(selected, stock); if (missing) { setError("Недостаточно фигурок «" + missing.name + "»."); return; }
   setError("");
   if (!reviewing) { setReviewing(true); return; }
   submitting.current = true;
@@ -113,10 +125,11 @@ export function BookingProvider({ children, demo }: { children: ReactNode; demo:
  <fieldset className="figurine-selection"><legend>Выберите фигурки</legend>
  <p className="fine-print">По одной на каждого гостя. После отправки заявки места и фигурки временно резервируются.</p>
  {selected.map((id, i) => <div className="field" key={i}><label htmlFor={"figurine-" + i}>Фигурка для гостя {i + 1}</label>
- <select id={"figurine-" + i} required disabled={!stockReady || busy} value={id} onChange={e => { const next = [...selected]; next[i] = e.target.value; setChoices(next); edit(); }}>
- <option value="">Выберите фигурку</option>{stock.map(f => <option key={f.id} value={f.id} disabled={f.available <= selected.filter((v, index) => index !== i && v === f.id).length}>{f.name} — осталось {f.available}</option>)}
+ <select id={"figurine-" + i} required disabled={busy} value={id} onChange={e => { const next = [...selected]; next[i] = e.target.value; setChoices(next); edit(); }}>
+ <option value="">Выберите фигурку</option>{stock.map(f => <option key={f.id} value={f.id} disabled={stockReady && f.available <= selected.filter((v, index) => index !== i && v === f.id).length}>{f.name}{stockReady ? ` — осталось ${f.available}` : ""}</option>)}
  </select></div>)}
- {!stockReady && <button type="button" className="text-cta" onClick={refreshStock}>Обновить остатки</button>}
+ {stockLoading && <p className="fine-print" role="status">Уточняем остатки. Фигурку уже можно выбрать.</p>}
+ {stockUnavailable && <p className="fine-print">Проверим наличие при отправке заявки. <button type="button" className="text-cta" onClick={refreshStock}>Обновить остатки</button></p>}
  </fieldset>
  <div className="form-total"><span>Итого</span><strong>{money(priceRub * quantity)}</strong></div>
  </> : <>
@@ -132,6 +145,6 @@ export function BookingProvider({ children, demo }: { children: ReactNode; demo:
  <button className="text-cta" type="button" disabled={busy} onClick={() => setReviewing(false)}>Изменить заявку</button>
  </>}
  {error && <p className="error" role="alert">{error}</p>}
- <button type="submit" className="button full" disabled={busy || !stockReady || available === 0}>{busy ? "Отправляем…" : reviewing ? "Оставить заявку" : "Проверить заявку"}</button>
+ <button type="submit" className="button full" disabled={busy || available === 0}>{busy ? "Отправляем…" : reviewing ? "Оставить заявку" : "Проверить заявку"}</button>
  <p className="form-note">Организатор свяжется с вами для согласования оплаты и подтверждения бронирования.</p></form></div></dialog></BookingContext.Provider>;
 }
