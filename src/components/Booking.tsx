@@ -1,5 +1,5 @@
 "use client";
-import { createContext, useContext, useRef, useState, type ChangeEvent, type ReactNode, type FormEvent } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ChangeEvent, type ReactNode, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { figurineSummary, shortage } from "@/config/figurines";
 import { calculateInventory, initialStock, maxGuestsPerOrder, type Inventory } from "@/lib/booking-state";
@@ -19,6 +19,14 @@ export function BookingProvider({ children, demo }: { children: ReactNode; demo:
  const [stockReady, setStockReady] = useState(demo);
  const selected = Array.from({ length: quantity }, (_, i) => choices[i] || "");
  const [name, setName] = useState(""); const [phone, setPhone] = useState("");
+ const phoneInput = useRef<HTMLInputElement>(null);
+ const phoneCaret = useRef<number | null>(null);
+ useLayoutEffect(() => {
+  const cursor = phoneCaret.current;
+  phoneCaret.current = null;
+  const input = phoneInput.current;
+  if (cursor !== null && input && document.activeElement === input) input.setSelectionRange(cursor, cursor);
+ }, [phone]);
  const [telegramUsername, setTelegramUsername] = useState("");
  const [reviewing, setReviewing] = useState(false);
  const [busy, setBusy] = useState(false); const [error, setError] = useState("");
@@ -51,12 +59,10 @@ export function BookingProvider({ children, demo }: { children: ReactNode; demo:
   const formatted = formatPhoneDigits(next);
   let cursor = 0;
   while (before > 0 && cursor < formatted.length) if (/\d/.test(formatted[cursor++])) before--;
+  if (next !== phone) phoneCaret.current = selection < raw.length ? cursor : null;
   setPhone(next);
   setError("");
   edit();
-  requestAnimationFrame(() => {
-   if (document.activeElement === input && input.value === formatted) input.setSelectionRange(cursor, cursor);
-  });
  }
  async function submit(e: FormEvent) {
   e.preventDefault();
@@ -96,7 +102,7 @@ export function BookingProvider({ children, demo }: { children: ReactNode; demo:
   <label htmlFor="guest-phone">Номер телефона</label>
   <div className={demo ? undefined : styles.phoneField}>
    {!demo && <span id="guest-phone-prefix" className={styles.phonePrefix}>+7</span>}
-   <input id="guest-phone" name="phone" type="tel" inputMode="tel" autoComplete="tel" required readOnly={demo}
+   <input ref={phoneInput} id="guest-phone" name="phone" type="tel" inputMode="tel" autoComplete="tel" required readOnly={demo}
     value={demo ? "Тестовый контакт" : formatPhoneDigits(phone)} onChange={changePhone}
     aria-describedby={demo ? undefined : "guest-phone-prefix"} placeholder="999 123-45-67"/>
   </div>
