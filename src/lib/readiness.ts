@@ -1,10 +1,8 @@
 import { event } from "@/config/event";
 export const isLive = () => process.env.APP_MODE === "live";
-export const isPrivateTest = () => process.env.PRIVATE_TEST_MODE === "true";
+export const isTestDataMode = () => process.env.TEST_DATA_MODE === "true";
 export function launchProblems() {
  const problems: string[] = [];
- const testing = isPrivateTest();
- if (testing && (!/^[a-zA-Z0-9_-]{3,64}$/.test(process.env.PRIVATE_TEST_USER ?? "") || (process.env.PRIVATE_TEST_PASSWORD?.length ?? 0) < 20)) problems.push("private test credentials");
  for (const key of ["TOKEN_SECRET", "RATE_LIMIT_SECRET", "CRON_SECRET"]) if ((process.env[key]?.length || 0) < 32) problems.push(key);
  if (!process.env.DATABASE_URL) problems.push("DATABASE_URL");
  if (!process.env.APP_URL?.startsWith("https://")) problems.push("APP_URL must use HTTPS");

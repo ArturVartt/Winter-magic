@@ -7,7 +7,7 @@ import { db } from "./db";
 import { AppError } from "./errors";
 import { money, stamp } from "./format";
 import { adminAction, bookingCardKind } from "./orders";
-import { isPrivateTest } from "./readiness";
+import { isTestDataMode } from "./readiness";
 
 type Button = { text: string; url: string } | { text: string; callback_data: string };
 const chat = z.object({ id: z.number().int().safe(), type: z.string() });
@@ -70,7 +70,7 @@ function card(order: Order, askCancel = false) {
  buttons.push([{ text: "Открыть в кабинете", url: adminUrl.href }]);
  return {
   text: [
-   isPrivateTest() && "ЗАКРЫТОЕ ТЕСТИРОВАНИЕ · тестовая заявка",
+   isTestDataMode() && "ТЕСТОВАЯ ЗАЯВКА · оплата не требуется",
    `Заявка ${order.number} · ${stamp(order.createdAt)}`,
    "Имя: " + line(order.name), "Телефон: " + line(order.phone),
    "Telegram: " + (order.telegramUsername ? "@" + order.telegramUsername : "—"),
