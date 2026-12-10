@@ -63,7 +63,7 @@ export function BookingProvider({ children, demo }: { children: ReactNode; demo:
  {!stockReady && <button type="button" className="text-cta" onClick={refreshStock}>Обновить остатки</button>}
  </fieldset>
  <div className="form-total"><span>Итого</span><strong>{money(event.priceRub * quantity)}</strong></div>
- <label className="check"><input type="checkbox" checked={consent} required onChange={e => setConsent(e.target.checked)}/><span>Даю <a href="/consent" target="_blank" rel="noreferrer">согласие на обработку персональных данных</a></span></label>
+ <label className="check"><input type="checkbox" checked={consent} required onChange={e => setConsent(e.target.checked)}/><span>Даю <a href="/consent" target="_blank" rel="noreferrer">согласие на обработку персональных данных</a>. <a href="/privacy" target="_blank" rel="noreferrer">Политика конфиденциальности</a></span></label>
  <label className="check"><input type="checkbox" checked={terms} required onChange={e => setTerms(e.target.checked)}/><span>Принимаю <a href="/terms" target="_blank" rel="noreferrer">условия участия и оплаты</a> и <a href="/refund" target="_blank" rel="noreferrer">правила возврата</a></span></label>
  {error && <p className="error" role="alert">{error}</p>}
  <button type="submit" className="button full" disabled={busy || !stockReady || available === 0}>{busy ? "Создаём резерв…" : demo ? "Посмотреть демобронирование" : "Забронировать на 30 минут"}</button>
