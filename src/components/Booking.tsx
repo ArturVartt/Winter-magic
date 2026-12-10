@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { figurineSummary, shortage } from "@/config/figurines";
 import { calculateInventory, initialStock, maxGuestsPerOrder, type Inventory } from "@/lib/booking-state";
 import { X, Minus, Plus } from "lucide-react";
-import { event } from "@/config/event"; import { legal } from "@/config/legal"; import { money } from "@/lib/format";
+import { event } from "@/config/event"; import { money } from "@/lib/format";
 const BookingContext = createContext<() => void>(() => {});
 export function BookButton({ children = "Оставить заявку", className = "button" }: { children?: ReactNode; className?: string }) {
  const open = useContext(BookingContext); return <button type="button" className={className} onClick={open}>{children}</button>;
@@ -19,7 +19,6 @@ export function BookingProvider({ children, demo }: { children: ReactNode; demo:
  const [name, setName] = useState(""); const [phone, setPhone] = useState("");
  const [telegramUsername, setTelegramUsername] = useState("");
  const [reviewing, setReviewing] = useState(false);
- const [consent, setConsent] = useState(false); const [terms, setTerms] = useState(false);
  const [busy, setBusy] = useState(false); const [error, setError] = useState("");
  const submitting = useRef(false);
  const [available, setAvailable] = useState<number | null>(null); const key = useRef<string | null>(null); const router = useRouter();
@@ -41,7 +40,6 @@ export function BookingProvider({ children, demo }: { children: ReactNode; demo:
   if (quantity > (available ?? event.capacity)) { setError("Недостаточно мест. Уменьшите число гостей."); return; }
   if (selected.some(id => !id)) { setError("Выберите фигурку для каждого гостя."); return; }
   const missing = shortage(selected, stock); if (missing) { setError("Недостаточно фигурок «" + missing.name + "»."); return; }
-  if (!consent || !terms) { setError("Отметьте оба согласия."); return; }
   setError("");
   if (!reviewing) { setReviewing(true); return; }
   submitting.current = true;
@@ -49,7 +47,7 @@ export function BookingProvider({ children, demo }: { children: ReactNode; demo:
   try {
    if (demo) { close(); router.push("/order/demo?guests=" + quantity + "&figurines=" + encodeURIComponent(selected.join(","))); return; }
    key.current ||= crypto.randomUUID();
-   const response = await fetch("/api/booking", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, phone, telegramUsername, quantity, figurines: selected, consent, terms, documentVersion: legal.version, idempotencyKey: key.current }) });
+   const response = await fetch("/api/booking", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, phone, telegramUsername, quantity, figurines: selected, idempotencyKey: key.current }) });
    const result = await response.json();
    if (!response.ok) {
     if (response.status === 409) { setReviewing(false); void refreshStock(); }
@@ -81,8 +79,6 @@ export function BookingProvider({ children, demo }: { children: ReactNode; demo:
  {!stockReady && <button type="button" className="text-cta" onClick={refreshStock}>Обновить остатки</button>}
  </fieldset>
  <div className="form-total"><span>Итого</span><strong>{money(priceRub * quantity)}</strong></div>
- <label className="check"><input type="checkbox" checked={consent} required onChange={e => setConsent(e.target.checked)}/><span>Даю <a href="/consent" target="_blank" rel="noreferrer">согласие на обработку персональных данных</a>. <a href="/privacy" target="_blank" rel="noreferrer">Политика конфиденциальности</a></span></label>
- <label className="check"><input type="checkbox" checked={terms} required onChange={e => setTerms(e.target.checked)}/><span>Принимаю <a href="/terms" target="_blank" rel="noreferrer">условия участия и оплаты</a> и <a href="/refund" target="_blank" rel="noreferrer">правила возврата</a></span></label>
  </> : <>
  <h3>Проверьте заявку</h3>
  <dl className="detail-list">

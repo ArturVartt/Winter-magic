@@ -22,7 +22,7 @@ export const telegramUpdateSchema = z.object({
 });
 
 export function telegramEnabled() {
- return process.env.APP_MODE === "live" && process.env.TELEGRAM_ENABLED === "true" && (process.env.TELEGRAM_LEGAL_REVIEWED === "true" || isPrivateTest());
+ return process.env.APP_MODE === "live" && process.env.TELEGRAM_ENABLED === "true";
 }
 
 class TelegramError extends Error {

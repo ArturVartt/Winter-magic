@@ -5,10 +5,10 @@ test("demo application review, acceptance and printable ticket", async ({ page }
  const dialog = page.getByRole("dialog"); await expect(dialog).toBeVisible();
  await expect(dialog.getByLabel("Как к вам обращаться")).toHaveAttribute("readonly","");
  await expect(dialog.getByLabel("Имя пользователя в Telegram")).toHaveValue("@demo_winter_guest");
- await expect(dialog.locator('input[type="checkbox"]').first()).not.toBeChecked();
+ await expect(dialog.locator('input[type="checkbox"]')).toHaveCount(0);
  await dialog.getByRole("button",{name:"Увеличить количество"}).click(); await expect(dialog).toContainText("2 998".replace(" "," "));
  await dialog.getByLabel("Фигурка для гостя 1").selectOption("hagrid"); await dialog.getByLabel("Фигурка для гостя 2").selectOption("harry");
- await dialog.locator('input[type="checkbox"]').nth(0).check(); await dialog.locator('input[type="checkbox"]').nth(1).check();
+
  await dialog.getByRole("button",{name:"Проверить заявку"}).click();
  await expect(dialog.getByRole("heading",{name:"Проверьте заявку"})).toBeVisible();
  await dialog.getByRole("button",{name:"Оставить заявку",exact:true}).click();
@@ -26,10 +26,10 @@ test("admin search and bounded per-person attendance", async ({page}) => {
  await page.getByRole("button",{name:"Отметить участника",exact:true}).click(); await expect(page.getByRole("button",{name:"Отметить участника",exact:true})).toBeDisabled();
  await page.getByRole("button",{name:"Отменить ошибочную отметку"}).click(); await expect(page.locator(".attendance-control")).toContainText("2 из 3");
 });
-test("demo API refuses real-data collection; legal pages exist", async ({request}) => {
+test("demo API refuses real-data collection; removed documents are unavailable", async ({request}) => {
  const response = await request.post("/api/booking",{data:{name:"must not be saved"}}); expect(response.status()).toBe(503);
  expect((await request.post("/api/order/demo")).status()).toBe(405);
- for(const path of ["/privacy","/consent","/terms","/refund","/contacts"]) expect((await request.get(path)).status()).toBe(200);
+ for(const path of ["/privacy","/consent","/terms","/refund","/contacts"]) expect((await request.get(path)).status()).toBe(404);
  expect((await request.get("/api/admin/orders")).status()).toBe(503);
 });
 for (const width of [320,375,768,1440]) test("responsive layout at "+width+"px",async({page})=>{

@@ -1,7 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { randomBytes } from "node:crypto";
 import { event } from "@/config/event";
-import { legal } from "@/config/legal";
 import { accessToken, hash, secureEqual } from "./crypto";
 import { db } from "./db";
 import { AppError } from "./errors";
@@ -65,11 +64,10 @@ function inventoryOrders(tx: Tx, eventId: string, exclude?: string) {
 
 export async function createOrder(raw: BookingInput, eventId = event.id) {
  const input = bookingSchema.parse(raw);
- if (input.documentVersion !== legal.version) throw new AppError(409, "Документы обновились. Обновите страницу и прочитайте новую версию.");
  const token = accessToken(input.idempotencyKey);
  const fingerprint = hash(JSON.stringify({
   eventId, name: input.name, phone: input.phone, telegramUsername: input.telegramUsername,
-  quantity: input.quantity, figurines: input.figurines, documentVersion: input.documentVersion
+  quantity: input.quantity, figurines: input.figurines
  }));
  return db.$transaction(async tx => {
   await lockEvent(tx, eventId);
@@ -101,7 +99,6 @@ export async function createOrder(raw: BookingInput, eventId = event.id) {
    idempotencyKey: input.idempotencyKey, requestHash: fingerprint, name: input.name, phone: input.phone,
    telegramUsername: input.telegramUsername, figurines: input.figurines, quantity: input.quantity,
    amountRub: settings.priceRub * input.quantity, expiresAt: reservationDeadline(now, settings.startsAt),
-   consents: { create: ["personal_data", "terms"].map(kind => ({ kind, documentVersion: input.documentVersion })) },
    audits: { create: { actor: "guest", action: "created" } }
   } });
   await enqueueCard(tx, order.id);

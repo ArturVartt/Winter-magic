@@ -5,7 +5,7 @@ import { launchProblems } from "@/lib/readiness";
 const valid = { name: "Тестовый гость", phone: "+7 (999) 123-45-67", telegramUsername: "@Guest_Name", quantity: 2, figurines: ["harry", "ron"], consent: true, terms: true, documentVersion: "test", idempotencyKey: "cf33db37-806d-4445-a983-6e769473e57d" };
 afterEach(() => vi.unstubAllEnvs());
 describe("server input security", () => {
- it("requires both independent consents", () => { expect(bookingSchema.safeParse({ ...valid, consent: false }).success).toBe(false); expect(bookingSchema.safeParse({ ...valid, terms: false }).success).toBe(false); });
+ it("accepts a booking without removed document fields", () => { const {consent,terms,documentVersion,...input}=valid; expect(bookingSchema.safeParse(input).success).toBe(true); });
  it("normalizes contacts and rejects bad quantities or client prices", () => { expect(bookingSchema.parse(valid)).toMatchObject({phone:"+79991234567",telegramUsername:"guest_name"}); for(const quantity of [0,-1,1.5,21]) expect(bookingSchema.safeParse({ ...valid, quantity }).success).toBe(false); expect(bookingSchema.safeParse({ ...valid, amountRub: 1 }).success).toBe(false); });
  it("requires explicit bank verification and a current version without requiring a bank ID", () => { expect(adminActionSchema.safeParse({ action: "approve", expectedVersion: 0, checked: false }).success).toBe(false); expect(adminActionSchema.safeParse({ action: "approve", expectedVersion: 0, checked: true }).success).toBe(true); expect(adminActionSchema.safeParse({ action: "refund", checked: true }).success).toBe(false); });
  it("requires a concurrency version for attendance", () => { expect(adminActionSchema.safeParse({ action: "attendance", delta: 1 }).success).toBe(false); });

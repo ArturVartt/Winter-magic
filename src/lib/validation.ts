@@ -7,9 +7,10 @@ export const bookingSchema = z.object({
   .pipe(z.string().regex(/^[a-z][a-z0-9_]{4,31}$/, "Укажите Telegram username, например @guest_name.")),
  quantity: z.number().int().min(1).max(20),
  figurines: z.array(z.enum(figurineIds)).min(1).max(20),
- consent: z.literal(true, { error: "Нужно согласие на обработку данных" }),
- terms: z.literal(true, { error: "Примите условия участия" }),
- documentVersion: z.string().min(1).max(80),
+ // Accepted temporarily for already-open older clients; no consent records are created.
+ consent: z.boolean().optional(),
+ terms: z.boolean().optional(),
+ documentVersion: z.string().max(80).optional(),
  idempotencyKey: z.uuid()
 }).strict().refine(v => v.figurines.length === v.quantity, { message: "Выберите по одной фигурке для каждого гостя.", path: ["figurines"] });
 const expectedVersion = z.number().int().min(0).max(2147483647);
