@@ -6,7 +6,14 @@ const valid = { name: "Тестовый гость", phone: "+7 (999) 123-45-67"
 afterEach(() => vi.unstubAllEnvs());
 describe("server input security", () => {
  it("accepts a booking without removed document fields", () => { const {consent,terms,documentVersion,...input}=valid; expect(bookingSchema.safeParse(input).success).toBe(true); });
- it("normalizes contacts and rejects bad quantities or client prices", () => { expect(bookingSchema.parse(valid)).toMatchObject({phone:"+79991234567",telegramUsername:"guest_name"}); for(const quantity of [0,-1,1.5,21]) expect(bookingSchema.safeParse({ ...valid, quantity }).success).toBe(false); expect(bookingSchema.safeParse({ ...valid, amountRub: 1 }).success).toBe(false); });
+ it("normalizes contacts and rejects bad quantities or client prices", () => {
+  for (const phone of [valid.phone, "89991234567", "79991234567", "9991234567"]) {
+   expect(bookingSchema.parse({ ...valid, phone })).toMatchObject({phone:"+79991234567",telegramUsername:"guest_name"});
+  }
+  expect(bookingSchema.safeParse({ ...valid, phone: "+19991234567" }).success).toBe(false);
+  for (const quantity of [0,-1,1.5,21]) expect(bookingSchema.safeParse({ ...valid, quantity }).success).toBe(false);
+  expect(bookingSchema.safeParse({ ...valid, amountRub: 1 }).success).toBe(false);
+ });
  it("requires explicit bank verification and a current version without requiring a bank ID", () => { expect(adminActionSchema.safeParse({ action: "approve", expectedVersion: 0, checked: false }).success).toBe(false); expect(adminActionSchema.safeParse({ action: "approve", expectedVersion: 0, checked: true }).success).toBe(true); expect(adminActionSchema.safeParse({ action: "refund", checked: true }).success).toBe(false); });
  it("requires a concurrency version for attendance", () => { expect(adminActionSchema.safeParse({ action: "attendance", delta: 1 }).success).toBe(false); });
  it("separates tokens from stored hashes", () => { vi.stubEnv("TOKEN_SECRET","x".repeat(64)); const token = accessToken(valid.idempotencyKey); expect(token).toHaveLength(64); expect(hash(token)).not.toBe(token); expect(accessToken(valid.idempotencyKey)).toBe(token); });

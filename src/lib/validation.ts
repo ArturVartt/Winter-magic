@@ -1,8 +1,14 @@
 import { figurineIds } from "@/config/figurines";
 import { z } from "zod";
+import { normalizePhone, phoneError } from "./phone";
 export const bookingSchema = z.object({
  name: z.string().trim().min(2, "Укажите имя").max(80),
- phone: z.string().trim().transform(v => v.replace(/[\s()\-]/g, "")).pipe(z.string().regex(/^\+7\d{10}$/, "Номер в формате +7 999 123-45-67")),
+ phone: z.string().max(32).transform((value, ctx) => {
+  const phone = normalizePhone(value);
+  if (phone) return phone;
+  ctx.addIssue({ code: "custom", message: phoneError });
+  return z.NEVER;
+ }),
  telegramUsername: z.string().trim().transform(v => v.replace(/^@/, "").toLowerCase())
   .pipe(z.string().regex(/^[a-z][a-z0-9_]{4,31}$/, "Укажите Telegram username, например @guest_name.")),
  quantity: z.number().int().min(1).max(20),

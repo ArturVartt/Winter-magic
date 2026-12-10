@@ -1,10 +1,12 @@
 "use client";
-import { createContext, useContext, useRef, useState, type ReactNode, type FormEvent } from "react";
+import { createContext, useContext, useRef, useState, type ChangeEvent, type ReactNode, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { figurineSummary, shortage } from "@/config/figurines";
 import { calculateInventory, initialStock, maxGuestsPerOrder, type Inventory } from "@/lib/booking-state";
 import { X, Minus, Plus } from "lucide-react";
 import { event } from "@/config/event"; import { money } from "@/lib/format";
+import { formatPhoneDigits, normalizePhone, phoneError } from "@/lib/phone";
+import styles from "./Booking.module.css";
 const BookingContext = createContext<() => void>(() => {});
 export function BookButton({ children = "Оставить заявку", className = "button" }: { children?: ReactNode; className?: string }) {
  const open = useContext(BookingContext); return <button type="button" className={className} onClick={open}>{children}</button>;
@@ -34,9 +36,33 @@ export function BookingProvider({ children, demo }: { children: ReactNode; demo:
  }
  function open() { setError(""); setReviewing(false); void refreshStock(); dialog.current?.showModal(); document.body.style.overflow = "hidden"; }
  function close() { dialog.current?.close(); document.body.style.overflow = ""; }
+ function changePhone(e: ChangeEvent<HTMLInputElement>) {
+  const input = e.currentTarget;
+  const raw = input.value;
+  const digits = raw.replace(/\D/g, "");
+  const normalized = normalizePhone(raw);
+  if ((raw.trim().startsWith("+") || digits.length > 10) && !normalized) {
+   setError(phoneError);
+   return;
+  }
+  const next = normalized ? normalized.slice(2) : digits;
+  const selection = input.selectionStart ?? raw.length;
+  let before = Math.max(0, raw.slice(0, selection).replace(/\D/g, "").length - (digits.length - next.length));
+  const formatted = formatPhoneDigits(next);
+  let cursor = 0;
+  while (before > 0 && cursor < formatted.length) if (/\d/.test(formatted[cursor++])) before--;
+  setPhone(next);
+  setError("");
+  edit();
+  requestAnimationFrame(() => {
+   if (document.activeElement === input && input.value === formatted) input.setSelectionRange(cursor, cursor);
+  });
+ }
  async function submit(e: FormEvent) {
   e.preventDefault();
   if (submitting.current || !stockReady) return;
+  const contactPhone = normalizePhone(phone);
+  if (!demo && !contactPhone) { setError(phoneError); document.getElementById("guest-phone")?.focus(); return; }
   if (quantity > (available ?? event.capacity)) { setError("Недостаточно мест. Уменьшите число гостей."); return; }
   if (selected.some(id => !id)) { setError("Выберите фигурку для каждого гостя."); return; }
   const missing = shortage(selected, stock); if (missing) { setError("Недостаточно фигурок «" + missing.name + "»."); return; }
@@ -47,7 +73,7 @@ export function BookingProvider({ children, demo }: { children: ReactNode; demo:
   try {
    if (demo) { close(); router.push("/order/demo?guests=" + quantity + "&figurines=" + encodeURIComponent(selected.join(","))); return; }
    key.current ||= crypto.randomUUID();
-   const response = await fetch("/api/booking", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, phone, telegramUsername, quantity, figurines: selected, idempotencyKey: key.current }) });
+   const response = await fetch("/api/booking", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, phone: contactPhone, telegramUsername, quantity, figurines: selected, idempotencyKey: key.current }) });
    const result = await response.json();
    if (!response.ok) {
     if (response.status === 409) { setReviewing(false); void refreshStock(); }
@@ -66,7 +92,15 @@ export function BookingProvider({ children, demo }: { children: ReactNode; demo:
  <form onSubmit={submit}>
  {!reviewing ? <>
  <div className="field"><label htmlFor="guest-name">Как к вам обращаться</label><input id="guest-name" name="name" autoComplete="given-name" maxLength={80} required readOnly={demo} value={demo ? "Гость демоверсии" : name} onChange={e => { setName(e.target.value); edit(); }} placeholder="Ваше имя" /></div>
- <div className="field"><label htmlFor="guest-phone">Номер телефона</label><input id="guest-phone" name="phone" type="tel" autoComplete="tel" maxLength={24} required readOnly={demo} value={demo ? "Тестовый контакт" : phone} onChange={e => { setPhone(e.target.value); edit(); }} placeholder="+7 999 123-45-67" /></div>
+ <div className="field">
+  <label htmlFor="guest-phone">Номер телефона</label>
+  <div className={demo ? undefined : styles.phoneField}>
+   {!demo && <span id="guest-phone-prefix" className={styles.phonePrefix}>+7</span>}
+   <input id="guest-phone" name="phone" type="tel" inputMode="tel" autoComplete="tel" required readOnly={demo}
+    value={demo ? "Тестовый контакт" : formatPhoneDigits(phone)} onChange={changePhone}
+    aria-describedby={demo ? undefined : "guest-phone-prefix"} placeholder="999 123-45-67"/>
+  </div>
+ </div>
  <div className="field"><label htmlFor="guest-telegram">Имя пользователя в Telegram</label><input id="guest-telegram" name="telegramUsername" autoComplete="off" autoCapitalize="none" spellCheck={false} pattern="@?[A-Za-z][A-Za-z0-9_]{4,31}" maxLength={33} required readOnly={demo} value={demo ? "@demo_winter_guest" : telegramUsername} onChange={e => { setTelegramUsername(e.target.value); edit(); }} placeholder="@username" /></div>
  <div className="quantity-row"><div><span>Количество гостей</span><small>{available === null ? "Можно прийти вместе" : "Доступно мест: " + available}</small></div>
  <div className="stepper"><button type="button" aria-label="Уменьшить количество" disabled={quantity <= 1} onClick={() => { setQuantity(q => q - 1); setChoices(selected.slice(0, -1)); edit(); }}><Minus size={16}/></button><output aria-live="polite">{quantity}</output><button type="button" aria-label="Увеличить количество" disabled={quantity >= Math.min(maxGuestsPerOrder, available ?? event.capacity)} onClick={() => { setQuantity(q => q + 1); edit(); }}><Plus size={16}/></button></div></div>
@@ -83,7 +117,7 @@ export function BookingProvider({ children, demo }: { children: ReactNode; demo:
  <h3>Проверьте заявку</h3>
  <dl className="detail-list">
   <div><dt>Имя</dt><dd>{demo ? "Гость демоверсии" : name}</dd></div>
-  <div><dt>Телефон</dt><dd>{demo ? "Тестовый контакт" : phone}</dd></div>
+  <div><dt>Телефон</dt><dd>{demo ? "Тестовый контакт" : "+7 " + formatPhoneDigits(phone)}</dd></div>
   <div><dt>Telegram</dt><dd>{demo ? "@demo_winter_guest" : telegramUsername}</dd></div>
   <div><dt>Гостей</dt><dd>{quantity}</dd></div>
   <div><dt>Фигурки</dt><dd>{figurineSummary(selected)}</dd></div>

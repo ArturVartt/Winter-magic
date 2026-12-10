@@ -1,0 +1,15 @@
+.phoneField {
+ position: relative;
+}
+
+.phonePrefix {
+ position: absolute;
+ inset-inline-start: 16px;
+ top: 50%;
+ transform: translateY(-50%);
+ pointer-events: none;
+}
+
+.phoneField > input[name="phone"] {
+ padding-inline-start: 45px;
+}
