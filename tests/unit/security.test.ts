@@ -2,15 +2,12 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { bookingSchema, adminActionSchema } from "@/lib/validation";
 import { accessToken, hash, passwordHash, verifyPassword, secureEqual } from "@/lib/crypto";
 import { launchProblems } from "@/lib/readiness";
-const valid = { name: "Тестовый гость", phone: "+7 (999) 123-45-67", telegramUsername: "@Guest_Name", quantity: 2, figurines: ["harry", "ron"], consent: true, terms: true, documentVersion: "test", idempotencyKey: "cf33db37-806d-4445-a983-6e769473e57d" };
+const valid = { name: "Тестовый гость", telegramUsername: "@Guest_Name", quantity: 2, figurines: ["harry", "ron"], consent: true, terms: true, documentVersion: "test", idempotencyKey: "cf33db37-806d-4445-a983-6e769473e57d" };
 afterEach(() => vi.unstubAllEnvs());
 describe("server input security", () => {
- it("accepts a booking without removed document fields", () => { const {consent,terms,documentVersion,...input}=valid; expect(bookingSchema.safeParse(input).success).toBe(true); });
- it("normalizes contacts and rejects bad quantities or client prices", () => {
-  for (const phone of [valid.phone, "89991234567", "79991234567", "9991234567"]) {
-   expect(bookingSchema.parse({ ...valid, phone })).toMatchObject({phone:"+79991234567",telegramUsername:"guest_name"});
-  }
-  expect(bookingSchema.safeParse({ ...valid, phone: "+19991234567" }).success).toBe(false);
+ it("accepts a booking without a phone or removed document fields", () => { const {consent,terms,documentVersion,...input}=valid; expect(bookingSchema.safeParse(input).success).toBe(true); });
+ it("normalizes Telegram usernames and rejects bad quantities or client prices", () => {
+  expect(bookingSchema.parse(valid)).toMatchObject({ telegramUsername: "guest_name" });
   for (const quantity of [0,-1,1.5,21]) expect(bookingSchema.safeParse({ ...valid, quantity }).success).toBe(false);
   expect(bookingSchema.safeParse({ ...valid, amountRub: 1 }).success).toBe(false);
  });

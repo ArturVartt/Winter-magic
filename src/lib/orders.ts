@@ -65,17 +65,20 @@ function inventoryOrders(tx: Tx, eventId: string, exclude?: string) {
 export async function createOrder(raw: BookingInput, eventId = event.id) {
  const input = bookingSchema.parse(raw);
  const token = accessToken(input.idempotencyKey);
- const fingerprint = hash(JSON.stringify({
-  eventId, name: input.name, phone: input.phone, telegramUsername: input.telegramUsername,
+ const requestFingerprint = (legacyPhone?: string) => hash(JSON.stringify({
+  eventId, name: input.name, phone: legacyPhone, telegramUsername: input.telegramUsername,
   quantity: input.quantity, figurines: input.figurines
  }));
+ const fingerprint = requestFingerprint();
  return db.$transaction(async tx => {
   await lockEvent(tx, eventId);
   const now = new Date();
   await expirePending(tx, eventId, now);
   const old = await tx.order.findUnique({ where: { idempotencyKey: input.idempotencyKey } });
   if (old) {
-   if (old.requestHash !== fingerprint) throw new AppError(409, "Повторный запрос отличается от исходного.");
+   if (old.requestHash !== fingerprint && (!old.phone || old.requestHash !== requestFingerprint(old.phone))) {
+    throw new AppError(409, "Повторный запрос отличается от исходного.");
+   }
    return { order: old, token };
   }
   const settings = await tx.event.findUniqueOrThrow({ where: { id: eventId } });
@@ -85,7 +88,7 @@ export async function createOrder(raw: BookingInput, eventId = event.id) {
    throw new AppError(503, "Мероприятие пока не принимает заявки.");
   }
   const candidates = await tx.order.findMany({
-   where: { eventId, phone: input.phone, quantity: input.quantity, bookingStatus: { not: "cancelled" } },
+   where: { eventId, telegramUsername: input.telegramUsername, quantity: input.quantity, bookingStatus: { not: "cancelled" } },
    select: { figurines: true }
   });
   const sorted = [...input.figurines].sort().join(",");
@@ -96,7 +99,7 @@ export async function createOrder(raw: BookingInput, eventId = event.id) {
   checkInventory(inventory, input.quantity, input.figurines);
   const order = await tx.order.create({ data: {
    eventId, number: orderNumber(), tokenHash: hash(token),
-   idempotencyKey: input.idempotencyKey, requestHash: fingerprint, name: input.name, phone: input.phone,
+   idempotencyKey: input.idempotencyKey, requestHash: fingerprint, name: input.name,
    telegramUsername: input.telegramUsername, figurines: input.figurines, quantity: input.quantity,
    amountRub: settings.priceRub * input.quantity, expiresAt: reservationDeadline(now, settings.startsAt),
    audits: { create: { actor: "guest", action: "created" } }

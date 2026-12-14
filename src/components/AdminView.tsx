@@ -42,7 +42,7 @@ const promptText: Record<PromptAction, string> = {
 function demoOrders(): AdminOrder[] {
  const now = new Date();
  const common = {
-  name: "Тестовый гость", phone: "Тестовый контакт", telegramUsername: "demo_winter_guest",
+  name: "Тестовый гость", phone: null, telegramUsername: "demo_winter_guest",
   expiresAt: reservationDeadline(now, null).toISOString(), createdAt: now.toISOString(), version: 0,
   anonymizedAt: null, cancelReason: null, requests: [], audits: [],
   telegramDelivery: { sentAt: now.toISOString(), attempts: 1 }
@@ -340,7 +340,7 @@ export function AdminView({ demo }: { demo: boolean }) {
   <table className="admin-table"><thead><tr><th>Заказ</th><th>Гость</th><th>Гости и сумма</th><th>Бронирование</th><th>Оплата</th></tr></thead>
    <tbody>{visible.map(order => <tr key={order.id}>
     <td><button className="order-row-button" onClick={() => { setPrompt(null); setTicketUrl(""); setSelectedId(order.id); }}>{order.number}</button><small>{stamp(order.createdAt)}</small></td>
-    <td>{order.name || "Данные удалены"}<small>{order.phone || "—"}</small></td>
+    <td>{order.name || "Данные удалены"}{order.phone && <small>{order.phone}</small>}</td>
     <td>{order.quantity} чел.<small>{money(order.amountRub)}</small></td>
     <td>{bookingLabels[order.bookingStatus]}{order.cancelReason && <small>{cancelLabels[order.cancelReason]}</small>}</td>
     <td>{paymentLabels[order.paymentStatus]}</td>
@@ -353,7 +353,7 @@ export function AdminView({ demo }: { demo: boolean }) {
     <div>
      <dl className="detail-list">
       <div><dt>Гость</dt><dd>{selected.name || "Данные удалены"}</dd></div>
-      <div><dt>Телефон</dt><dd>{selected.phone || "—"}</dd></div>
+      {selected.phone && <div><dt>Телефон</dt><dd>{selected.phone}</dd></div>}
       <div><dt>Telegram</dt><dd>{selected.telegramUsername ? demo ? "@" + selected.telegramUsername
        : <a className="underlined" href={"https://t.me/" + selected.telegramUsername} target="_blank" rel="noreferrer">{"@" + selected.telegramUsername}</a> : "—"}</dd></div>
       <div><dt>Гостей</dt><dd>{selected.quantity}</dd></div>

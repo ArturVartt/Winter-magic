@@ -72,7 +72,7 @@ function card(order: Order, askCancel = false) {
   text: [
    isTestDataMode() && "ТЕСТОВАЯ ЗАЯВКА · оплата не требуется",
    `Заявка ${order.number} · ${stamp(order.createdAt)}`,
-   "Имя: " + line(order.name), "Телефон: " + line(order.phone),
+   "Имя: " + line(order.name),
    "Telegram: " + (order.telegramUsername ? "@" + order.telegramUsername : "—"),
    `Гостей: ${order.quantity}`, "Фигурки: " + figurineSummary(order.figurines),
    "Сумма: " + money(order.amountRub), "Бронь: " + bookingLabels[order.bookingStatus],

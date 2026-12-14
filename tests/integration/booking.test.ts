@@ -15,8 +15,8 @@ vi.mock("@/config/event", async importOriginal => {
 
 const events: string[] = [];
 let contact = 0;
-const input = (figurines: BookingInput["figurines"]): BookingInput => ({
- name: "Тестовый гость", phone: "+7999123" + String(++contact).padStart(4, "0"), telegramUsername: "@Guest_Name",
+const input = (figurines: BookingInput["figurines"], telegramUsername = "guest_" + ++contact): BookingInput => ({
+ name: "Тестовый гость", telegramUsername,
  quantity: figurines.length, figurines, consent: true, terms: true, documentVersion: legal.version, idempotencyKey: randomUUID()
 });
 async function newEvent({ capacity = 20, id = "integration-" + randomUUID(), startsAt = null as Date | null } = {}) {
@@ -75,15 +75,15 @@ it("extends on advancing, keeps a paid reserve, and releases expired reservation
  await db.order.update({where:{id:order.id},data:{expiresAt:new Date(0)}});
  const expired = await getOrder(token);
  expect(expired).toMatchObject({bookingStatus:"cancelled", cancelReason:"expired"});
- expect(await hagrid(id)).toBe(2);
+ expect(await hagrid(id)).toBe(initialStock.hagrid);
  const restored = await action(order.id, {action:"restore", expectedVersion:expired.version}, id);
  const paid = await action(order.id, {action:"markPaid", checked:true, expectedVersion:restored.version}, id);
  await db.order.update({where:{id:order.id},data:{expiresAt:new Date(0)}});
- expect(await hagrid(id)).toBe(1);
+ expect(await hagrid(id)).toBe(initialStock.hagrid - 1);
  await expect(action(order.id, {action:"edit", expectedVersion:paid.version, quantity:1, figurines:["ron"]}, id)).rejects.toThrow("недоступно");
  const cancelled = await action(order.id, {action:"cancel", checked:true, expectedVersion:paid.version}, id);
  expect(cancelled.paymentStatus).toBe("refund_pending");
- expect(await hagrid(id)).toBe(2);
+ expect(await hagrid(id)).toBe(initialStock.hagrid);
  const refunded = await action(order.id, {action:"refund", checked:true, expectedVersion:cancelled.version}, id);
  expect(refunded.paymentStatus).toBe("refunded");
  expect((await dashboard(id)).stats.received).toBe(0);
@@ -108,7 +108,8 @@ it("edits unpaid composition atomically and records a late transfer without sell
 
 it("sends one private Telegram card, approves once, refreshes the same card and invalidates a cancelled ticket", async () => {
  const id = await newEvent({ id: event.id });
- const { order, token } = await createOrder(input(["hagrid"]), id);
+ const { order, token } = await createOrder(input(["hagrid"], "@Guest_Name"), id);
+ expect(order.phone).toBeNull();
  // Leave the unrelated fixture cards outside this test's queue.
  await db.notification.updateMany({where:{order:{eventId:{in:events.filter(value => value !== id)}}},data:{sentAt:new Date()}});
  for (const [key,value] of Object.entries({
@@ -132,7 +133,7 @@ it("sends one private Telegram card, approves once, refreshes the same card and 
  const sent = calls.filter(call => call.method === "sendMessage").at(-1)!;
  expect(sent.body).toMatchObject({ chat_id: "123", protect_content: true });
  expect(JSON.stringify(sent.body)).toContain("https://t.me/guest_name");
- expect(JSON.stringify(sent.body)).toContain(order.phone);
+ expect(JSON.stringify(sent.body)).not.toContain("Телефон");
  expect(JSON.stringify(sent.body)).not.toContain(token);
  await expect(getTicketPath(order.id)).rejects.toThrow("не найден");
  const click = {

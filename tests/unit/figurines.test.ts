@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { shortage, figurineSummary } from "@/config/figurines";
 import { calculateInventory, initialStock, type BookingState } from "@/lib/booking-state";
 import { bookingSchema } from "@/lib/validation";
-const input = { name: "Гость", phone: "+79991234567", telegramUsername: "guest_name", quantity: 2, figurines: ["hagrid", "harry"], consent: true, terms: true, documentVersion: "test", idempotencyKey: "cf33db37-806d-4445-a983-6e769473e57d" };
+const input = { name: "Гость", telegramUsername: "guest_name", quantity: 2, figurines: ["hagrid", "harry"], consent: true, terms: true, documentVersion: "test", idempotencyKey: "cf33db37-806d-4445-a983-6e769473e57d" };
 describe("figurine selection", () => {
  it("requires exactly one known figurine per guest", () => {
   expect(bookingSchema.safeParse(input).success).toBe(true);
@@ -14,13 +14,13 @@ describe("figurine selection", () => {
   const inventory = calculateInventory([
    active, {...active, expiresAt: new Date(0)}, {...active, bookingStatus:"cancelled"},
    {...active, bookingStatus:"confirmed", paymentStatus:"paid", figurines:["harry"]}
-  ], 20, initialStock, new Date(1000));
+  ], 20, {...initialStock, hagrid: 2}, new Date(1000));
   expect(inventory).toMatchObject({reserved:1, confirmed:1, available:18});
   expect(shortage(["hagrid","hagrid"],inventory.figurines)?.id).toBe("hagrid");
   expect(shortage(["hagrid","harry"],inventory.figurines)).toBeUndefined();
  });
  it("counts duplicate choices and tolerates legacy orders", () => {
   expect(figurineSummary(["ron","ron","harry"])).toBe("Рон × 2, Гарри × 1");
-  expect(calculateInventory([],20,initialStock).figurines.reduce((n,f)=>n+f.available,0)).toBe(31);
+  expect(calculateInventory([],20,initialStock).figurines.reduce((n,f)=>n+f.available,0)).toBe(51);
  });
 });

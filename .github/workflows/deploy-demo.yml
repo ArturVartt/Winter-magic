@@ -1,4 +1,4 @@
-name: Deploy Winter Magic demo
+name: Deploy Winter Magic
 
 on:
   push:
@@ -28,7 +28,7 @@ jobs:
           docker run --rm "winter-magic-ops:$GITHUB_SHA" npm test
           docker build --target runner --tag "winter-magic-app:$GITHUB_SHA" .
 
-      - name: Deploy demo to VPS
+      - name: Deploy to production VPS
         env:
           DEPLOY_KEY: ${{ secrets.WINTERMAGIC_DEPLOY_KEY }}
         run: |

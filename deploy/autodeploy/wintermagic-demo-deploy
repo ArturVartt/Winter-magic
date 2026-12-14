@@ -30,7 +30,7 @@ if [[ "$revision" != "$tip" ]]; then
     exit 0
 fi
 if [[ "$revision" == "$previous" ]]; then
-    echo "Demo is already at $revision"
+    echo "Production is already at $revision"
     exit 0
 fi
 if (( $(df -Pm /var/lib/docker | awk 'END { print $4 }') < 2200 )); then
@@ -67,7 +67,7 @@ mv -- "$work/pre-deploy.dump" "$state/pre-deploy.dump"
 
 if ! "${candidate[@]}" up -d --no-deps --wait --wait-timeout 120 app worker ||
     ! curl --max-time 10 --fail --silent --show-error http://127.0.0.1:3100/api/health |
-        python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(d.get("status") != "ok" or d.get("mode") != "demo")'; then
+        python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(d.get("status") != "ok" or d.get("mode") == "demo")'; then
     echo "Deployment failed. Restoring previous app and worker images." >&2
     "${rollback[@]}" up -d --no-deps --wait --wait-timeout 120 app worker
     exit 1
@@ -81,4 +81,4 @@ cp -- "$state/candidate.yml" "$state/active.yml"
 if [[ "$obsolete" =~ ^[0-9a-f]{40}$ && "$obsolete" != "$revision" && "$obsolete" != "$previous" ]]; then
     docker image rm "winter-magic-app:$obsolete" "winter-magic-ops:$obsolete" || true
 fi
-echo "Demo updated to $revision"
+echo "Production updated to $revision"

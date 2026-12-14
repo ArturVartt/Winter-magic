@@ -1,6 +1,6 @@
 import Image from "next/image";
 import { event, dateLabel, filmTitle, timeLabel } from "@/config/event";
-import { isLive, launchProblems } from "@/lib/readiness";
+import { isLive } from "@/lib/readiness";
 import { BookingProvider, BookButton } from "@/components/Booking";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
@@ -12,7 +12,7 @@ const faqs = [
  ["Можно ли забрать фигурку домой?", "Да, готовую работу вы заберёте с собой."]
 ];
 export default function Home() {
- const demo = !isLive() || launchProblems().length > 0;
+ const demo = !isLive();
  return <BookingProvider demo={demo}>
  {demo && <div className="demo-strip">Предпросмотр мероприятия <span>·</span> Заявки в деморежиме</div>}<Header/>
  <main id="main"><section className="hero wrap" aria-labelledby="hero-title">

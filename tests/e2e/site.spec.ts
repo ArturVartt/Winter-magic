@@ -5,12 +5,14 @@ test("demo application review, acceptance and printable ticket", async ({ page }
  const dialog = page.getByRole("dialog"); await expect(dialog).toBeVisible();
  await expect(dialog.getByLabel("Как к вам обращаться")).toHaveAttribute("readonly","");
  await expect(dialog.getByLabel("Имя пользователя в Telegram")).toHaveValue("@demo_winter_guest");
+ await expect(dialog.locator('input[type="tel"]')).toHaveCount(0);
  await expect(dialog.locator('input[type="checkbox"]')).toHaveCount(0);
  await dialog.getByRole("button",{name:"Увеличить количество"}).click(); await expect(dialog).toContainText("2 998".replace(" "," "));
  await dialog.getByLabel("Фигурка для гостя 1").selectOption("hagrid"); await dialog.getByLabel("Фигурка для гостя 2").selectOption("harry");
 
  await dialog.getByRole("button",{name:"Проверить заявку"}).click();
  await expect(dialog.getByRole("heading",{name:"Проверьте заявку"})).toBeVisible();
+ await expect(dialog.getByText("Телефон", {exact:true})).toHaveCount(0);
  await dialog.getByRole("button",{name:"Оставить заявку",exact:true}).click();
  await expect(page).toHaveURL(/order\/demo\?guests=2/);
  await expect(page.getByRole("heading",{name:"Заявка принята"})).toBeVisible();
@@ -47,23 +49,23 @@ test("dialog closes with Escape and FAQ works",async({page})=>{
 test("organizer edits and approves a reserve, then cancels and records a refund", async ({page}) => {
  await page.goto("/admin");
  const inventory = page.locator("section").filter({has:page.getByRole("heading",{name:"Остатки фигурок",exact:true})});
- await expect(inventory).toContainText("Рон: 6 из 8");
+ await expect(inventory).toContainText("Рон: 8 из 10");
  await page.getByRole("button",{name:"WM-DEMO01",exact:true}).click();
  await page.getByRole("button",{name:"Изменить состав"}).click();
  await page.getByLabel("Фигурка для гостя 1").selectOption("ron");
  await page.getByRole("button",{name:"Сохранить выбор",exact:true}).click();
- await expect(inventory).toContainText("Рон: 5 из 8");
+ await expect(inventory).toContainText("Рон: 7 из 10");
  await page.getByRole("button",{name:"Одобрить",exact:true}).click();
  const form = page.locator("#order-details form");
  await form.locator('input[type="checkbox"]').check();
  await form.getByRole("button",{name:"Подтвердить действие",exact:true}).click();
- await expect(inventory).toContainText("Рон: 5 из 8");
+ await expect(inventory).toContainText("Рон: 7 из 10");
  await expect(inventory).toContainText("Гарри: 6 из 7");
  await expect(page.getByRole("button",{name:"Скопировать ссылку на билет"})).toBeVisible();
  await page.getByRole("button",{name:"Отменить заказ",exact:true}).click();
  await form.locator('input[type="checkbox"]').check();
  await form.getByRole("button",{name:"Подтвердить действие",exact:true}).click();
- await expect(inventory).toContainText("Рон: 6 из 8");
+ await expect(inventory).toContainText("Рон: 8 из 10");
  await expect(inventory).toContainText("Гарри: 7 из 7");
  await page.getByRole("button",{name:"Подтвердить возврат",exact:true}).click();
  await form.locator('input[type="checkbox"]').check();

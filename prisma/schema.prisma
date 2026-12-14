@@ -35,7 +35,7 @@ model Event {
  venueAddress String?
  capacity Int
  priceRub Int
- figurineStock Json @default("{\"hagrid\":2,\"dumbledore\":3,\"malfoy\":7,\"ron\":8,\"hermione\":4,\"harry\":7}")
+ figurineStock Json @default("{\"hagrid\":7,\"dumbledore\":7,\"malfoy\":7,\"ron\":10,\"hermione\":10,\"harry\":10}")
  reservationMinutes Int @default(30)
  endsAt DateTime?
  createdAt DateTime @default(now())
