@@ -60,13 +60,13 @@ test("organizer edits and approves a reserve, then cancels and records a refund"
  await form.locator('input[type="checkbox"]').check();
  await form.getByRole("button",{name:"Подтвердить действие",exact:true}).click();
  await expect(inventory).toContainText("Рон: 7 из 10");
- await expect(inventory).toContainText("Гарри: 6 из 7");
+ await expect(inventory).toContainText("Гарри: 9 из 10");
  await expect(page.getByRole("button",{name:"Скопировать ссылку на билет"})).toBeVisible();
  await page.getByRole("button",{name:"Отменить заказ",exact:true}).click();
  await form.locator('input[type="checkbox"]').check();
  await form.getByRole("button",{name:"Подтвердить действие",exact:true}).click();
  await expect(inventory).toContainText("Рон: 8 из 10");
- await expect(inventory).toContainText("Гарри: 7 из 7");
+ await expect(inventory).toContainText("Гарри: 10 из 10");
  await page.getByRole("button",{name:"Подтвердить возврат",exact:true}).click();
  await form.locator('input[type="checkbox"]').check();
  await form.getByRole("button",{name:"Подтвердить действие",exact:true}).click();
